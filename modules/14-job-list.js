@@ -134,7 +134,7 @@ function JobListView({
     size: 18
   })), /*#__PURE__*/React.createElement("button", {
     onClick: onNew,
-    className: "inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-lg transition-colors shadow-sm"
+    className: "order-first sm:order-none w-full sm:w-auto h-12 sm:h-auto justify-center inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-lg transition-colors shadow-sm"
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 18
   }), " New Job"), (function () {
@@ -164,9 +164,9 @@ function JobListView({
     }
   }));
 })())), /*#__PURE__*/React.createElement("p", {
-    className: "text-xs text-slate-400 -mt-3 mb-4"
+    className: "hidden sm:block text-xs text-slate-400 -mt-3 mb-4"
   }, "\"Export All\" bundles every job into a .zip, one folder per job (certificate.html + record.html inside) - handy as a portable backup or for browsers that can't connect a folder directly."), IS_HOSTED && /*#__PURE__*/React.createElement("div", {
-    className: "bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-6 text-sm text-emerald-800 flex items-center gap-2"
+    className: "hidden sm:flex bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-6 text-sm text-emerald-800 items-center gap-2"
   }, /*#__PURE__*/React.createElement(CloudUpload, {
     size: 15
   }), /*#__PURE__*/React.createElement("span", null, "Jobs are saved to your ZoltanStudios server — available from any device, including your phone.")), !IS_HOSTED && folderStatus === "unsupported" && /*#__PURE__*/React.createElement("div", {
@@ -468,13 +468,13 @@ function JobListView({
 
 // Small tap-to-fill chips for the readings you enter over and over.
 function PresetChips({ values, onPick }) {
-  return React.createElement("div", { className: "flex gap-1 mt-0.5" },
+  return React.createElement("div", { className: "flex flex-wrap gap-1 mt-1" },
     values.map(function (v) {
       return React.createElement("button", {
         key: v,
         type: "button",
         onClick: function () { onPick(v); },
-        className: "text-[10px] px-1.5 py-0.5 rounded bg-slate-100 hover:bg-blue-100 hover:text-blue-700 text-slate-500 font-medium transition-colors"
+        className: "h-8 min-w-[2.5rem] text-xs px-2 rounded-md bg-slate-100 hover:bg-blue-100 hover:text-blue-700 text-slate-600 font-semibold transition-colors"
       }, v);
     })
   );

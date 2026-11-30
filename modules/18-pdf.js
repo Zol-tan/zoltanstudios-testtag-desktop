@@ -19,6 +19,44 @@ function pdfLibsReady() {
          typeof window.html2canvas === "function";
 }
 
+// The two libraries are ~560 KB - more than half of all the script the app
+// used to load at startup, for a feature used once per job. They now load the
+// first time a PDF is made. The service worker pre-caches them and
+// warmPdfLibs() downloads them in the background, so PDFs still work offline.
+const PDF_LIB_FILES = ["jspdf.umd.min.js", "html2canvas.min.js"];
+let pdfLibsLoading = null;
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const have = Array.from(document.scripts).find(s => (s.getAttribute("src") || "") === src);
+    if (have && have.dataset.loaded === "1") { resolve(); return; }
+    const el = have || document.createElement("script");
+    el.addEventListener("load", () => { el.dataset.loaded = "1"; resolve(); }, { once: true });
+    el.addEventListener("error", () => reject(new Error("Couldn't load " + src)), { once: true });
+    if (!have) { el.src = src; document.head.appendChild(el); }
+  });
+}
+
+function ensurePdfLibs() {
+  if (pdfLibsReady()) return Promise.resolve();
+  if (!pdfLibsLoading) {
+    pdfLibsLoading = Promise.all(PDF_LIB_FILES.map(loadScriptOnce))
+      .catch(e => { pdfLibsLoading = null; throw e; });
+  }
+  return pdfLibsLoading;
+}
+
+// Download (not run) the PDF libraries once the app is idle, so the browser
+// and service worker have them before the tester goes somewhere with no signal.
+function warmPdfLibs() {
+  if (typeof window === "undefined" || !window.fetch || pdfLibsReady()) return;
+  if (!/^https?:/.test(location.protocol)) return;
+  const go = () => PDF_LIB_FILES.forEach(f => { fetch(f, { credentials: "same-origin" }).catch(() => {}); });
+  if (window.requestIdleCallback) window.requestIdleCallback(go, { timeout: 8000 });
+  else setTimeout(go, 4000);
+}
+if (typeof window !== "undefined") window.addEventListener("load", () => setTimeout(warmPdfLibs, 3000));
+
 /**
  * Renders a full HTML document to a multi-page A4 PDF.
  *
@@ -29,8 +67,9 @@ function pdfLibsReady() {
  * Returns a jsPDF instance.
  */
 async function renderHtmlToPdf(html, opts) {
+  try { await ensurePdfLibs(); } catch (e) { /* reported just below */ }
   if (!pdfLibsReady()) {
-    throw new Error("The PDF library didn't load. Reload the page and try again.");
+    throw new Error("The PDF library didn't load. Check your connection and try again.");
   }
   const options = opts || {};
   const scale = options.scale || 2; // 2x for legible text

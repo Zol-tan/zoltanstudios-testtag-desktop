@@ -65,8 +65,12 @@ function TestTagRecordsApp() {
         if (cfg.token || cfg.session) {
           const pending = await flushPendingDeletes(cfg);
           // The shared tester signature (set here, in the suite, or on another phone).
-          await syncTesterSignature(cfg);
-          const serverJobs = await pullJobsFromServer(cfg);
+          // Signature sync and the job pull don't depend on each other, so
+          // run them side by side instead of one after the other.
+          const [, serverJobs] = await Promise.all([
+            syncTesterSignature(cfg).catch(() => false),
+            pullJobsFromServer(cfg)
+          ]);
           if (serverJobs && !cancelled) {
             const mergedWithServer = mergeServerJobs(migratedCached, serverJobs, pending);
             setJobs(mergedWithServer);

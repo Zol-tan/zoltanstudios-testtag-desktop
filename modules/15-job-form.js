@@ -53,7 +53,7 @@ function JobFormView({
       retestMonths: env ? env.months : job.retestMonths
     });
   };
-  const updateItem = (id, patch) => {
+  const updateItem = useCallback((id, patch) => {
     setDirty(true);
     setJob(j => ({
       ...j,
@@ -69,20 +69,41 @@ function JobFormView({
         return merged;
       })
     }));
-  };
-  const addItem = () => setJob(j => {
-    const prev = j.items && j.items.length ? j.items[j.items.length - 1] : null;
-    const fresh = {
-      ...blankItem(),
-      ...(j.autoTag !== false ? { assetId: nextTagFor(j) } : {}),
-      ...carryForwardFrom(prev),
-    };
-    return { ...j, items: [...j.items, fresh] };
-  });
-  const removeItem = id => setJob(j => ({
-    ...j,
-    items: j.items.filter(it => it.id !== id)
-  }));
+  }, []);
+  // Set after an add so the new card can be scrolled into view.
+  const [scrollToItemId, setScrollToItemId] = useState(null);
+  const addItem = useCallback(() => {
+    setDirty(true);
+    const base = blankItem();
+    setJob(j => {
+      const prev = j.items && j.items.length ? j.items[j.items.length - 1] : null;
+      const fresh = {
+        ...base,
+        ...(j.autoTag !== false ? { assetId: nextTagFor(j) } : {}),
+        ...carryForwardFrom(prev),
+        id: base.id,
+      };
+      return { ...j, items: [...j.items, fresh] };
+    });
+    setScrollToItemId(base.id);
+  }, []);
+  React.useEffect(() => {
+    if (!scrollToItemId) return;
+    const el = document.getElementById("item-" + scrollToItemId);
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    setScrollToItemId(null);
+  }, [scrollToItemId]);
+  const removeItem = useCallback(id => {
+    setDirty(true);
+    setJob(j => ({
+      ...j,
+      items: j.items.filter(it => it.id !== id)
+    }));
+  }, []);
+  // What an item card needs from the job (site mode only). Kept as its own
+  // object so typing in the client fields doesn't re-render every card.
+  const jobCtx = useMemo(() => ({ siteMode: job.siteMode, environment: job.environment }), [job.siteMode, job.environment]);
+  const [itemFilter, setItemFilter] = useState(() => makeItemFilter("all", []));
   const nextTestDate = addMonths(job.testDate, job.retestMonths);
   const tagColour = getTagColour(job.testDate, job.retestMonths);
   const failCount = job.items.filter(i => i.overallResult === "fail").length;
@@ -113,7 +134,7 @@ function JobFormView({
     },
     onClose: () => setPickerItemId(null)
   }), /*#__PURE__*/React.createElement("div", {
-    className: "max-w-6xl mx-auto p-4 md:p-8"
+    className: "max-w-6xl mx-auto p-4 pb-28 md:p-8"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between mb-4"
   }, /*#__PURE__*/React.createElement("button", {
@@ -466,7 +487,7 @@ function JobFormView({
     });
   }
 }), /*#__PURE__*/React.createElement("div", {
-    className: "bg-white border border-slate-200 rounded-xl p-5 md:p-6 mb-6"
+    className: "bg-white border border-slate-200 rounded-xl p-3 sm:p-5 md:p-6 mb-6"
   }, /*#__PURE__*/React.createElement("div", {
     className: "flex items-center justify-between mb-4 flex-wrap gap-2"
   }, /*#__PURE__*/React.createElement("h2", {
@@ -491,345 +512,34 @@ function JobFormView({
   }, React.createElement('strong', null, flagged.length + ' item' + (flagged.length === 1 ? '' : 's') + ' flagged to come back to: '), flagged.map(function (i) {
     return (i.assetId || 'untagged') + (i.description ? ' (' + i.description + ')' : '');
   }).join(', ')));
-})(), /*#__PURE__*/React.createElement("div", {
-    className: "overflow-x-auto -mx-5 md:-mx-6 px-5 md:px-6"
-  }, /*#__PURE__*/React.createElement("table", {
-    className: "w-full text-sm border-collapse",
-    style: {
-      minWidth: "780px"
-    }
-  }, /*#__PURE__*/React.createElement("thead", null, /*#__PURE__*/React.createElement("tr", {
-    className: "text-left text-xs font-semibold text-slate-500 uppercase tracking-wide border-b border-slate-200"
-  }, /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-8"
-  }, "#"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2"
-  }, "Description"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-20"
-  }, "Tag No."), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-16"
-  }, "Class"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-20"
-  }, "Visual"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-24"
-  }, "Earth (Ω)"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-24"
-  }, "Insul. (MΩ)"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-20"
-  }, "RCD"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 pr-2 w-24"
-  }, "Result"), /*#__PURE__*/React.createElement("th", {
-    className: "py-2 w-8"
-  }))), /*#__PURE__*/React.createElement("tbody", null, job.items.map((item, idx) => /*#__PURE__*/React.createElement(React.Fragment, {
-    key: item.id
-  }, /*#__PURE__*/React.createElement("tr", {
-    className: "border-b border-slate-100 align-top"
-  }, /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-1 text-xs text-slate-400 font-medium"
-  }, /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    onClick: () => updateItem(item.id, {
-      _expanded: !item._expanded
-    }),
-    className: "w-6 h-6 rounded flex items-center justify-center text-slate-400 hover:bg-slate-100",
-    title: "Show/hide extra fields (make, model, serial, location, type, part fitted)"
-  }, item._expanded ? "▾" : "▸"), (function () {
-  return React.createElement('button', {
-    type: 'button',
-    title: item.followUp ? 'Flagged to come back to — click to clear' : 'Flag to come back to this item',
-    onClick: function () {
-      updateItem(item.id, {
-        followUp: !item.followUp
-      });
-    },
-    className: 'w-6 h-5 rounded flex items-center justify-center text-xs transition-colors ' + (item.followUp ? 'text-amber-600' : 'text-slate-200 hover:text-amber-400')
-  }, item.followUp ? '⚑' : '⚐');
-})()), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "flex gap-1"
-  }, /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    onClick: () => setPickerItemId(item.id),
-    className: "shrink-0 px-2 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors",
-    title: "Pick appliance from list — auto-fills description, class and pricing"
-  }, "Pick"), /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5 flex-1`,
-    value: item.description,
-    onChange: e => updateItem(item.id, {
-      description: e.target.value
-    }),
-    placeholder: "e.g. Kettle — or click Pick"
-  }))), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5 ${dupTags[String(item.assetId||"").trim().toLowerCase()] ? "border-red-400 bg-red-50 text-red-700 font-semibold" : ""}`,
-    value: item.assetId,
-    onChange: e => updateItem(item.id, {
-      assetId: e.target.value,
-      _tagManual: true
-    }),
-    title: dupTags[String(item.assetId||"").trim().toLowerCase()] ? "This tag number is used more than once in this job" : "",
-    placeholder: `T-${String(idx + 1).padStart(3, "0")}`
-  }), dupTags[String(item.assetId||"").trim().toLowerCase()] && /*#__PURE__*/React.createElement("div", {
-    className: "text-[10px] text-red-600 font-semibold mt-0.5"
-  }, "Duplicate")), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1.5`,
-    value: item.equipmentClass,
-    onChange: e => updateItem(item.id, {
-      equipmentClass: e.target.value
-    })
-  }, EQUIPMENT_CLASSES.map(c => /*#__PURE__*/React.createElement("option", {
-    key: c,
-    value: c
-  }, c)))), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1.5`,
-    value: item.visual,
-    onChange: e => updateItem(item.id, {
-      visual: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "pass"
-  }, "Pass"), /*#__PURE__*/React.createElement("option", {
-    value: "fail"
-  }, "Fail"))), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5`,
-    value: item.earthContinuity,
-    onChange: e => updateItem(item.id, {
-      earthContinuity: e.target.value
-    }),
-    disabled: item.equipmentClass !== "I",
-    placeholder: item.equipmentClass === "I" ? "0.xx" : "n/a"
-  }), item.equipmentClass === "I" && /*#__PURE__*/React.createElement(PresetChips, {
-    values: ["0.05", "0.1", "0.2"],
-    onPick: function (v) { updateItem(item.id, { earthContinuity: v }); }
-  })), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5 mb-1`,
-    value: item.insulationResistance,
-    onChange: e => updateItem(item.id, {
-      insulationResistance: e.target.value
-    }),
-    placeholder: ">1"
-  }), /*#__PURE__*/React.createElement(PresetChips, {
-    values: [">99", "50", "10"],
-    onPick: function (v) { updateItem(item.id, { insulationResistance: v }); }
-  }), /*#__PURE__*/React.createElement("select", {
-    className: "w-full text-xs border border-slate-200 rounded px-1 py-0.5 text-slate-500",
-    value: item.insulationTestVoltage,
-    onChange: e => updateItem(item.id, {
-      insulationTestVoltage: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "500"
-  }, "500V"), /*#__PURE__*/React.createElement("option", {
-    value: "250"
-  }, "250V (MOV)"))), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1.5 mb-1`,
-    value: item.rcdTest,
-    onChange: e => updateItem(item.id, {
-      rcdTest: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "n/a"
-  }, "N/A"), /*#__PURE__*/React.createElement("option", {
-    value: "pass"
-  }, "Pass"), /*#__PURE__*/React.createElement("option", {
-    value: "fail"
-  }, "Fail")), /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    onClick: () => updateItem(item.id, {
-      rcdTripTestEnabled: !item.rcdTripTestEnabled
-    }),
-    className: `w-full text-[10px] rounded px-1 py-0.5 font-semibold transition-colors ${item.rcdTripTestEnabled ? "bg-blue-100 text-blue-700" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`
-  }, item.rcdTripTestEnabled ? "Trip ✓" : "+ Trip")), /*#__PURE__*/React.createElement("td", {
-    className: "py-2 pr-2"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "flex flex-col gap-1"
-  }, /*#__PURE__*/React.createElement(ResultBadge, {
-    result: itemStatus(item)
-  }), /*#__PURE__*/React.createElement("label", {
-    className: "flex items-center gap-1 text-[10px] text-slate-400"
-  }, /*#__PURE__*/React.createElement("input", {
-    type: "checkbox",
-    checked: item.overrideResult,
-    onChange: e => updateItem(item.id, {
-      overrideResult: e.target.checked
-    })
-  }), "Override"), item.overrideResult && /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1 text-xs`,
-    value: item.overallResult,
-    onChange: e => updateItem(item.id, {
-      overallResult: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "pass"
-  }, "Pass"), /*#__PURE__*/React.createElement("option", {
-    value: "fail"
-  }, "Fail")))), /*#__PURE__*/React.createElement("td", {
-    className: "py-2"
-  }, /*#__PURE__*/React.createElement("button", {
-    onClick: () => removeItem(item.id),
-    className: "p-1.5 text-slate-300 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors",
-    title: "Remove item"
-  }, /*#__PURE__*/React.createElement(Trash2, {
-    size: 15
-  })))), /*#__PURE__*/React.createElement(ItemChecksRow, {
+})(), job.items.length > 3 && /*#__PURE__*/React.createElement(ItemFilterBar, {
+    items: job.items,
+    filter: itemFilter,
+    onFilter: v => setItemFilter(makeItemFilter(v, job.items))
+  }), /*#__PURE__*/React.createElement("div", {
+    className: "flex flex-col gap-3"
+  }, job.items.map((item, idx) => itemVisible(itemFilter, item) && /*#__PURE__*/React.createElement(ItemCard, {
+    key: item.id,
     item: item,
-    job: job,
+    idx: idx,
+    isDup: !!dupTags[String(item.assetId || "").trim().toLowerCase()],
     parts: partsCat,
-    inputCls: inputCls,
-    onChange: patch => updateItem(item.id, patch)
-  }), item._expanded && /*#__PURE__*/React.createElement("tr", {
-    className: "border-b border-slate-100 bg-slate-50"
-  }, /*#__PURE__*/React.createElement("td", null), /*#__PURE__*/React.createElement("td", {
-    colSpan: 9,
-    className: "py-3 px-2"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs"
-  }, QR_LABELS_ENABLED && /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    className: "font-semibold text-slate-500 uppercase tracking-wide mb-1"
-  }, "QR ID"), /*#__PURE__*/React.createElement("div", {
-    className: "font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-1 text-center"
-  }, item.qrId || "—")), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    className: "font-semibold text-slate-500 uppercase tracking-wide mb-1"
-  }, "Item Type (pricing)"), /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1 text-xs`,
-    value: item.itemType || "standard",
-    onChange: e => updateItem(item.id, {
-      itemType: e.target.value
-    })
-  }, ITEM_TYPES.map(t => /*#__PURE__*/React.createElement("option", {
-    key: t.value,
-    value: t.value
-  }, t.label.split(" (")[0])))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    className: "font-semibold text-slate-500 uppercase tracking-wide mb-1"
-  }, "Make / Model"), /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1`,
-    value: item.makeModel,
-    onChange: e => updateItem(item.id, {
-      makeModel: e.target.value
-    }),
-    placeholder: "e.g. Breville"
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    className: "font-semibold text-slate-500 uppercase tracking-wide mb-1"
-  }, "Serial No."), /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1`,
-    value: item.serialNumber,
-    onChange: e => updateItem(item.id, {
-      serialNumber: e.target.value
-    })
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    className: "font-semibold text-slate-500 uppercase tracking-wide mb-1"
-  }, "Location"), /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1`,
-    value: item.location,
-    onChange: e => updateItem(item.id, {
-      location: e.target.value
-    }),
-    placeholder: "e.g. Kitchen"
-  })), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
-    className: "font-semibold text-slate-500 uppercase tracking-wide mb-1"
-  }, "Leakage (mA)"), /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1`,
-    value: item.leakageCurrent,
-    onChange: e => updateItem(item.id, {
-      leakageCurrent: e.target.value
-    })
-  })), /*#__PURE__*/React.createElement(PartFittedSelect, {
-    item: item,
-    parts: partsCat,
-    inputCls: inputCls,
-    onChange: partId => updateItem(item.id, { partId: partId })
-  })))), item.rcdTripTestEnabled && /*#__PURE__*/React.createElement("tr", {
-    className: "border-b border-slate-100 bg-blue-50/50"
-  }, /*#__PURE__*/React.createElement("td", {
-    colSpan: 10,
-    className: "py-3 px-3"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "flex flex-wrap items-end gap-4"
-  }, /*#__PURE__*/React.createElement("div", {
-    className: "text-xs font-semibold text-blue-800 uppercase tracking-wide flex items-center gap-1 self-center"
-  }, /*#__PURE__*/React.createElement(AlertTriangle, {
-    size: 12
-  }), " RCD Trip Test"), /*#__PURE__*/React.createElement(Field, {
-    label: "RCD Type",
-    className: "w-32"
-  }, /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1.5 text-sm`,
-    value: item.rcdType,
-    onChange: e => updateItem(item.id, {
-      rcdType: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "II"
-  }, "Type II (standard, <300ms / <30mA)"), /*#__PURE__*/React.createElement("option", {
-    value: "I"
-  }, "Type I (medical, <40ms / <10mA)"))), /*#__PURE__*/React.createElement(Field, {
-    label: "Test Mode",
-    className: "w-36"
-  }, /*#__PURE__*/React.createElement("select", {
-    className: `${inputCls} py-1.5 text-sm`,
-    value: item.rcdTestMode,
-    onChange: e => updateItem(item.id, {
-      rcdTestMode: e.target.value
-    })
-  }, /*#__PURE__*/React.createElement("option", {
-    value: "time"
-  }, "Trip Time Test"), /*#__PURE__*/React.createElement("option", {
-    value: "ramp"
-  }, "Ramp Test"))), item.rcdTestMode === "time" ? /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(Field, {
-    label: "Trip Current Set (mA)",
-    className: "w-32"
-  }, /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5 text-sm`,
-    value: item.rcdTripCurrentSetting,
-    onChange: e => updateItem(item.id, {
-      rcdTripCurrentSetting: e.target.value
-    }),
-    placeholder: "30"
-  })), /*#__PURE__*/React.createElement(Field, {
-    label: "Measured Trip Time (ms)",
-    className: "w-36"
-  }, /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5 text-sm`,
-    value: item.rcdMeasuredTripTimeMs,
-    onChange: e => updateItem(item.id, {
-      rcdMeasuredTripTimeMs: e.target.value
-    }),
-    placeholder: item.rcdType === "I" ? "<40" : "<300"
-  }))) : /*#__PURE__*/React.createElement(Field, {
-    label: "Measured Trip Current (mA)",
-    className: "w-40"
-  }, /*#__PURE__*/React.createElement("input", {
-    className: `${inputCls} py-1.5 text-sm`,
-    value: item.rcdMeasuredTripCurrentMa,
-    onChange: e => updateItem(item.id, {
-      rcdMeasuredTripCurrentMa: e.target.value
-    }),
-    placeholder: "reading before +2mA"
-  })), /*#__PURE__*/React.createElement("button", {
+    jobCtx: jobCtx,
+    onUpdate: updateItem,
+    onRemove: removeItem,
+    onPick: setPickerItemId
+  }))), itemFilter.ids && job.items.every(it => !itemVisible(itemFilter, it)) && /*#__PURE__*/React.createElement("p", {
+    className: "text-sm text-slate-500 text-center py-6"
+  }, "Nothing here. ", /*#__PURE__*/React.createElement("button", {
     type: "button",
-    onClick: () => updateItem(item.id, {
-      rcdTripTestEnabled: false
-    }),
-    className: "text-xs text-slate-400 hover:text-red-600 underline"
-  }, "Remove trip test")), item.rcdTestMode === "ramp" && /*#__PURE__*/React.createElement("p", {
-    className: "text-xs text-blue-700 mt-2"
-  }, "The tester has a nominal 2mA leakage - this is added to your reading automatically when checking pass/fail (e.g. tripped at 22mA reads as 24mA).")))))))), /*#__PURE__*/React.createElement("button", {
+    className: "underline font-semibold text-blue-700",
+    onClick: () => setItemFilter(makeItemFilter("all", job.items))
+  }, "Show all items")), /*#__PURE__*/React.createElement("button", {
+    type: "button",
     onClick: addItem,
-    className: "mt-4 inline-flex items-center gap-1.5 text-blue-600 hover:text-blue-700 font-semibold text-sm"
+    className: "mt-4 w-full sm:w-auto h-12 px-5 inline-flex items-center justify-center gap-1.5 border-2 border-dashed border-blue-300 text-blue-700 hover:bg-blue-50 font-semibold text-sm rounded-xl"
   }, /*#__PURE__*/React.createElement(Plus, {
-    size: 16
+    size: 18
   }), " Add item"), /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400 mt-4 border-t border-slate-100 pt-3"
   }, "Pass/fail suggestions use general thresholds (earth continuity ≤ 1Ω, insulation resistance ≥ 1MΩ, leakage current ≤ 5mA) as a starting point only. Always apply your own professional judgement and the current AS/NZS 3760 requirements — use \"Override\" for any item where your assessment differs.")), /*#__PURE__*/React.createElement(FixedRcdPanel, {
@@ -921,7 +631,37 @@ function JobFormView({
     className: "inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg transition-colors shadow-sm"
   }, /*#__PURE__*/React.createElement(FileText, {
     size: 16
-  }), " Save & View Certificate"))));
+  }), " Save & View Certificate"))), /*#__PURE__*/React.createElement(JobFormPhoneBar, {
+    saving: saving,
+    dirty: dirty,
+    onAdd: addItem,
+    onSave: () => handleSave(false),
+    onReport: () => handleSave(true),
+    showAdd: true
+  }));
+}
+
+// Phones only: the save buttons live at the very bottom of a long form, so
+// keep Add item / Save / Certificate within thumb reach the whole time.
+function JobFormPhoneBar({ saving, dirty, onAdd, onSave, onReport, showAdd }) {
+  const e = React.createElement;
+  return e("div", {
+    className: "md:hidden print:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 px-3 pt-2 flex gap-2",
+    style: { paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))" }
+  },
+    showAdd && e("button", {
+      type: "button", onClick: onAdd,
+      className: "h-12 px-4 inline-flex items-center justify-center gap-1 rounded-xl border-2 border-blue-600 text-blue-700 font-semibold text-sm"
+    }, e(Plus, { size: 18 }), "Item"),
+    e("button", {
+      type: "button", onClick: onSave, disabled: saving,
+      className: "flex-1 h-12 inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold text-sm " +
+        (dirty ? "bg-amber-500 text-white" : "bg-slate-100 text-slate-700")
+    }, saving ? e(Loader2, { size: 18, className: "animate-spin" }) : e(Save, { size: 18 }), dirty ? "Save" : "Saved"),
+    e("button", {
+      type: "button", onClick: onReport, disabled: saving,
+      className: "flex-1 h-12 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 text-white font-semibold text-sm"
+    }, e(FileText, { size: 18 }), "Certificate"));
 }
 
 // ---------------------------------------------------------------------------

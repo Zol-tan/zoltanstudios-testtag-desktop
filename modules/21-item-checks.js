@@ -218,8 +218,7 @@ function ItemChecksRow({ item, job, onChange, parts, inputCls }) {
   const e = React.createElement;
   if (!usesGuidedChecks(item)) return null;
   if (item.medical || item.saleUntested) {
-    return e("tr", { className: "border-b border-slate-100 bg-slate-50" }, e("td", null),
-      e("td", { colSpan: 9, className: "py-2 px-2 text-xs" }, e(ServicesItemFlags, { item, job, onChange })));
+    return e("div", { className: "mt-2 pt-2 border-t border-slate-100 text-xs" }, e(ServicesItemFlags, { item, job, onChange }));
   }
   const vc = item.visualChecks || {};
   const status = itemStatus(item);
@@ -228,7 +227,7 @@ function ItemChecksRow({ item, job, onChange, parts, inputCls }) {
   const warnings = itemWarnings(item);
   const lead = isLeadItem(item);
   const setCheck = (k, v) => onChange({ visualChecks: Object.assign({}, vc, { [k]: vc[k] === v ? "" : v }) });
-  const chip = (on, tone) => "px-2 py-1 rounded-md border text-xs font-semibold min-w-[2.25rem] " + (on
+  const chip = (on, tone) => "h-9 px-3 rounded-lg border text-sm font-semibold min-w-[2.75rem] " + (on
     ? (tone === "bad" ? "bg-red-600 border-red-600 text-white" : "bg-emerald-600 border-emerald-600 text-white")
     : "bg-white border-slate-300 text-slate-500 hover:bg-slate-50");
   const lbl = "block text-[10px] font-semibold text-slate-500 uppercase tracking-wide mb-1";
@@ -265,28 +264,26 @@ function ItemChecksRow({ item, job, onChange, parts, inputCls }) {
       e("button", { type: "button", onClick: () => onChange({ insulationTestVoltage: "250" }), className: "text-xs font-semibold underline text-blue-700" }, "Use 250 V")));
   }
 
-  return e("tr", { className: "border-b border-slate-100 " + (status === "fail" ? "bg-red-50/40" : status === "pending" ? "bg-amber-50/40" : "bg-white") },
-    e("td", null),
-    e("td", { colSpan: 9, className: "py-2 px-2" },
-      e("div", { className: "flex flex-col gap-2 text-xs text-slate-700" },
+  return e("div", { className: "mt-2 pt-3 border-t border-slate-100" },
+      e("div", { className: "flex flex-col gap-2.5 text-xs text-slate-700" },
         e(ServicesItemFlags, { item, job, onChange }),
         // Visual checklist
-        e("div", { className: "flex flex-wrap items-center gap-x-3 gap-y-1.5" },
-          e("span", { className: "font-semibold text-slate-500 uppercase tracking-wide text-[10px]" }, "Visual"),
-          VISUAL_CHECKS.map(c => e("span", { key: c.k, className: "inline-flex items-center gap-1" },
-            e("span", { className: vc[c.k] === "fail" ? "text-red-700 font-semibold" : "" }, c.label),
+        e("div", { className: "flex flex-wrap items-center gap-x-4 gap-y-2" },
+          e("span", { className: "font-semibold text-slate-500 uppercase tracking-wide text-[11px] w-full sm:w-auto" }, "Visual checks"),
+          VISUAL_CHECKS.map(c => e("span", { key: c.k, className: "w-full sm:w-auto flex sm:inline-flex items-center gap-1.5" },
+            e("span", { className: "flex-1 text-sm sm:text-xs " + (vc[c.k] === "fail" ? "text-red-700 font-semibold" : "") }, c.label),
             e("button", { type: "button", "aria-label": c.label + " OK", onClick: () => setCheck(c.k, "ok"), className: chip(vc[c.k] === "ok", "good") }, "✓"),
             e("button", { type: "button", "aria-label": c.label + " fail", onClick: () => setCheck(c.k, "fail"), className: chip(vc[c.k] === "fail", "bad") }, "✗"))),
           e("button", { type: "button", onClick: () => onChange({ visualChecks: VISUAL_CHECKS.reduce((o, c) => Object.assign(o, { [c.k]: "ok" }), {}) }),
-            className: "text-xs font-semibold underline text-emerald-700" }, "All OK")),
+            className: "h-9 px-3 rounded-lg border border-emerald-600 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 text-sm font-semibold" }, "All OK ✓")),
         // Leads: polarity and length
         lead && e("div", { className: "flex flex-wrap items-end gap-3" },
           e("div", null, e("span", { className: lbl }, "Polarity / continuity"),
             e("div", { className: "flex gap-1" },
               e("button", { type: "button", onClick: () => onChange({ polarity: item.polarity === "pass" ? "" : "pass" }), className: chip(item.polarity === "pass", "good") }, "Pass"),
               e("button", { type: "button", onClick: () => onChange({ polarity: item.polarity === "fail" ? "" : "fail" }), className: chip(item.polarity === "fail", "bad") }, "Fail"))),
-          e("div", { className: "w-24" }, e("label", { className: lbl, htmlFor: "len-" + item.id }, "Length (m)"),
-            e("input", { id: "len-" + item.id, className: inputCls + " py-1 text-xs", inputMode: "decimal", value: item.cordLength || "", onChange: ev => onChange({ cordLength: ev.target.value }) }))),
+          e("div", { className: "w-28" }, e("label", { className: lbl, htmlFor: "len-" + item.id }, "Length (m)"),
+            e("input", { id: "len-" + item.id, className: inputCls + " h-9 py-1", inputMode: "decimal", value: item.cordLength || "", onChange: ev => onChange({ cordLength: ev.target.value }) }))),
         // Tips
         tips.length > 0 && e("div", { className: "bg-blue-50 border border-blue-200 text-blue-900 rounded-lg px-3 py-2 space-y-1.5" }, tips),
         warnings.filter(w => !/surge-protected/.test(w)).map((w, i) => e("div", { key: "w" + i, className: "bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-1.5" }, "⚠ " + w)),
@@ -319,12 +316,12 @@ function ItemChecksRow({ item, job, onChange, parts, inputCls }) {
             item.repairType && e("p", { className: "text-slate-600" }, "After the repair, re-tick the visual checks and retest: the readings you enter are the after-repair readings.")),
           item.repairType === "cord" && e("p", { className: "text-slate-600" }, "After replacing the cord, retest earth, insulation and polarity and enter the new readings."),
           status === "fail" && e("label", { className: "inline-flex items-center gap-2 font-semibold text-red-800" },
-            e("input", { type: "checkbox", className: "w-4 h-4", checked: !!item.removedFromService, onChange: ev => onChange({ removedFromService: ev.target.checked }) }),
+            e("input", { type: "checkbox", className: "w-5 h-5 shrink-0", checked: !!item.removedFromService, onChange: ev => onChange({ removedFromService: ev.target.checked }) }),
             "Danger tag fitted and item removed from service")),
         // Status line
         status === "pending" && missing.length > 0 && e("div", { className: "font-semibold text-amber-800" }, "Pending. Still needs: " + missing.join(", ")),
         status === "fail" && fNeeds.length > 0 && e("div", { className: "font-semibold text-red-800" }, "To finish this fail: " + fNeeds.join(", "))
-      )));
+      ));
 }
 
 // One shared list for the fault field's suggestions.
