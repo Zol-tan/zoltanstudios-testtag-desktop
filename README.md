@@ -24,32 +24,45 @@ modules with a build step that verifies its own output.
 ```
 modules/     the source, one file per area of the app
 build/
-  build.js     assembles modules -> dist/testtag-app.js
+  build.js     assembles modules -> dist/testtag-app.js, copies vendor/ + assets/
   order.json   the order modules are concatenated in
   tailwind.css tailwind entry point
-dist/        build output - this is what you upload
-test/        a runnable copy for checking changes locally
+vendor/      React, React DOM, jsPDF, html2canvas, qrcode (served from the site - no CDNs)
+assets/      manifest.json and the app icons
+dist/        the complete web app (generated) - this is what you upload
+test/        older leftovers (its capture.html is out of date - don't upload it)
 ```
 
 ## Building
 
 ```
 node build/build.js          assemble and verify
-node build/build.js --css    also rebuild the stylesheet
+node build/build.js --css    also rebuild the stylesheet (needs `npm install tailwindcss@3`)
 ```
 
-The build **refuses to write a bundle that doesn't parse**, and checks that a
-list of expected functions is still present. A syntax error or an accidentally
-dropped module can't reach the server.
+The build **refuses to write a bundle that doesn't parse**, checks that a
+list of expected functions is still present, and **fails if dist/ is missing
+any file the page loads or the service worker pre-caches**.
 
 ## Making a change
 
 1. Edit the relevant file in `modules/`
 2. `node build/build.js --css`
-3. Test: `cd test && python3 -m http.server 8000`, open
+3. Test: `cd dist && python3 -m http.server 8000`, open
    `http://localhost:8000/testtag-app.html`
-4. Copy `dist/testtag-app.js` and `dist/testtag-app.css` into your upload
-5. Bump `CACHE_VERSION` in `sw.js` or installed PWA copies keep the old files
+4. Bump `CACHE_VERSION` in `dist/sw.js` or installed phones keep the old files
+
+## Deploying the web app
+
+Each GitHub release (`web-x.y`) has `testtag-web-x.y.zip`: everything in
+`dist/` **except `index.html`**. Extract it into `public_html` (the same folder
+as `testtag-app.html`).
+
+- `dist/index.html` is the desktop wrapper's loading screen. Never upload it -
+  it would replace the website's home page.
+- `capture.html` (phone photo/signature page) is not in the zip: the live copy
+  on the server is the fixed one and this repo doesn't have it yet.
+- The PHP API is in `server/api/` and is uploaded separately (no `config.php`).
 
 ## Where things live
 

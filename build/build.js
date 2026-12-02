@@ -83,6 +83,32 @@ if (absent.length) fail("expected symbols missing from bundle: " + absent.join("
 log(`Built dist/testtag-app.js`);
 log(`  ${ORDER.length} modules, ${bundle.split("\n").length} lines, ${(bundle.length / 1024).toFixed(0)} KB`);
 
+// ---- runtime files ----------------------------------------------------------
+// vendor/ (React, jsPDF, html2canvas, qrcode) and assets/ (manifest, icons) are
+// copied into dist/ so dist/ is the complete web app: everything in it goes
+// into public_html. One copy of each lives in the repo; dist/ is generated.
+for (const dir of ["vendor", "assets"]) {
+  for (const f of fs.readdirSync(path.join(ROOT, dir))) {
+    fs.copyFileSync(path.join(ROOT, dir, f), path.join(DIST, f));
+  }
+}
+
+// Everything the page loads and the service worker pre-caches must be here.
+// capture.html is the only exception: the live copy on the server is the
+// fixed one (0.5) and isn't in this repo yet, so it's never shipped from here.
+const SERVER_ONLY = ["capture.html"];
+const html = fs.readFileSync(path.join(DIST, "testtag-app.html"), "utf8");
+const sw = fs.readFileSync(path.join(DIST, "sw.js"), "utf8");
+const shellBlock = (sw.match(/SHELL_ASSETS\s*=\s*\[([\s\S]*?)\]/) || [])[1] || "";
+const needed = new Set([
+  ...[...html.matchAll(/(?:src|href)="([^"#?:]+)"/g)].map((m) => m[1]),
+  ...[...shellBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+  ...[...sw.matchAll(/["']([\w.-]+\.(?:js|json|png|html|css))["']/g)].map((m) => m[1]).filter((f) => !f.startsWith("zs-")),
+]);
+const notShipped = [...needed].filter((f) => !SERVER_ONLY.includes(f) && !fs.existsSync(path.join(DIST, f)));
+if (notShipped.length) fail("dist/ is missing files the app loads: " + notShipped.join(", "));
+log(`  dist/ complete: ${fs.readdirSync(DIST).filter((f) => !f.startsWith("_")).length} files`);
+
 // ---- optional CSS ---------------------------------------------------------
 if (process.argv.includes("--css")) {
   try {
