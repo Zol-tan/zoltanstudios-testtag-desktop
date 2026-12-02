@@ -117,7 +117,7 @@ public sealed class PricingModule : ModuleBase
             ("Microwave leakage test", Money(r.PerItemMicrowave)),
             ("Quarterly / annual contract", r.ContractQuarterlyPercent + r.ContractAnnualPercent > 0 ? $"{r.ContractQuarterlyPercent:0}% / {r.ContractAnnualPercent:0}% off" : "Negotiable"),
             ($"Intro offer (up to {r.IntroOfferItems} items)", r.IntroOfferPrice > 0 ? Money(r.IntroOfferPrice) + " flat" : "None"),
-        }, "Single-phase 240 V equipment. Generators receive an inspection report (AS/NZS 3010 observations), not a compliance certificate."));
+        }, "Single-phase 240 V equipment, and three-phase up to 32 A. Generators receive an inspection report (AS/NZS 3010 observations), not a compliance certificate."));
 
         wrap.Children.Add(PriceCard("3D Printing", Ui.GBox, "VioletBrush", new[]
         {
@@ -228,7 +228,7 @@ public sealed class ApplianceLibraryModule : ModuleBase
             Forms.Btn("Remove Selected", (_, _) => { if (_grid?.SelectedItem is Appliance a) _rows.Remove(a); }, glyph: Ui.GDelete),
             Forms.Btn("Reset to Defaults", (_, _) =>
             {
-                if (!Forms.Confirm(Window.GetWindow(this), "Appliance Library", "Replace the library with the original 212 appliances? Your additions and edits will be lost.")) return;
+                if (!Forms.Confirm(Window.GetWindow(this), "Appliance Library", "Replace the library with the default appliance list? Your additions and edits will be lost.")) return;
                 ApplianceLibrary.ResetToDefaults();
                 (Window.GetWindow(this) as MainWindow)?.ReloadCurrent();
             }, glyph: Ui.GRefresh)));

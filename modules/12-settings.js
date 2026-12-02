@@ -807,6 +807,7 @@ const blankItem = () => ({
   notes: "",
   // Guided checks (21-item-checks.js). Older items have no checksVersion.
   checksVersion: CHECKS_VERSION,
+  leadRules: LEAD_RULES,
   visualChecks: {},
   polarity: "",
   cordLength: "",

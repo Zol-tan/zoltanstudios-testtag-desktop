@@ -41,7 +41,7 @@ const REPAIR_TYPES = [
 
 // Fields that live only in the apps (no tt_items column). They travel to the
 // server as job.itemExtras, keyed by the item's permanent qrId.
-const ITEM_EXTRA_FIELDS = ["checksVersion", "medical", "saleUntested", "visualChecks", "polarity", "cordLength", "faultDescription",
+const ITEM_EXTRA_FIELDS = ["checksVersion", "leadRules", "medical", "saleUntested", "visualChecks", "polarity", "cordLength", "faultDescription",
   "repairType", "plugRating", "repairDetails", "removedFromService", "followUp"];
 
 function itemExtrasFor(items) {
@@ -71,14 +71,35 @@ function earthOpen(v) {
   return hasReading(v) && /^(ol|o\/l|o\.l|open|inf|infinity|∞|>|no\b|nr\b|n\/r|none)/i.test(String(v).trim());
 }
 
+// Items made from 0.11 on (leadRules 2) also count detachable power cables
+// (IEC C5/C7/C13...) and portable distribution boards as leads, so they need
+// a polarity check. Older items keep the old list, so a job that was finished
+// before doesn't turn back to "to do" when the app updates.
+const LEAD_RULES = 2;
 function isLeadItem(it) {
-  return /\b(extension|ext\.? lead|lead|power ?board|powerboard|cord ?set|cable reel|cable drum|reel|drum|piggy ?back|adaptor|adapter|epod|outlet device|double adaptor)\b/i
+  const text = (it.description || "") + " " + (it.makeModel || "");
+  if (/\b(extension|ext\.? lead|lead|power ?board|powerboard|cord ?set|cable reel|cable drum|reel|drum|piggy ?back|adaptor|adapter|epod|outlet device|double adaptor)\b/i.test(text)) return true;
+  return (it.leadRules || 0) >= LEAD_RULES &&
+    /\b(iec|power cable|pc cable|kettle cord|figure ?8|cloverleaf|distribution board|dist board|spider ?box)\b/i.test(text);
+}
+
+// Three-phase equipment (up to 32 A): 4-pin (3P+E) and 5-pin (3P+N+E) plugs.
+function isThreePhaseItem(it) {
+  return /\b(3[- ]?ph(ase)?|three[- ]?phase|415 ?v|400 ?v|5[- ]?pin|4[- ]?pin|3p\+n?\+?e)\b/i
+    .test((it.description || "") + " " + (it.makeModel || ""));
+}
+
+// A detachable power cable (IEC C5/C7/C13/C15/C19...) is a cord set, not
+// electronics, so it never needs the 250 V surge-protection treatment.
+function isPowerCable(it) {
+  return /\b(iec|power cable|pc cable|kettle cord|figure ?8|cloverleaf|c1[3579]|c[57])\b/i
     .test((it.description || "") + " " + (it.makeModel || ""));
 }
 
 // Equipment with surge protection or switch-mode supplies: a 500 V insulation
 // test can falsely fail it, so 250 V or a leakage test is the right method.
 function likelySurgeProtected(it) {
+  if (isPowerCable(it)) return false;
   return /\b(surge|power ?board|powerboard|ups\b|uninterruptible|computer|desktop|pc\b|server|laptop|monitor|screen|printer|photocopier|copier|scanner|router|modem|network switch|television|\btv\b|set top|charger|power supply|led driver|eftpos|pos terminal|cash register)\b/i
     .test((it.description || "") + " " + (it.makeModel || ""));
 }
@@ -107,9 +128,15 @@ function missingReadings(it) {
   if (it.rcdTripTestEnabled) {
     if (it.rcdTestMode === "ramp" ? !hasReading(it.rcdMeasuredTripCurrentMa) : !hasReading(it.rcdMeasuredTripTimeMs)) need.push("RCD trip reading");
   }
-  if (it.repairType === "plug" && !it.plugRating) need.push("plug rating (10 A or 15 A)");
-  if (it.repairType === "socket" && !it.plugRating) need.push("socket rating (10 A or 15 A)");
+  if (it.repairType === "plug" && !it.plugRating) need.push("plug rating (" + plugRatingsFor(it).join(" / ") + " A)");
+  if (it.repairType === "socket" && !it.plugRating) need.push("socket rating (" + plugRatingsFor(it).join(" / ") + " A)");
   return need;
+}
+
+// Plug / socket ratings offered for a repair: 10/15 A single-phase,
+// 10/20/32 A round-pin three-phase.
+function plugRatingsFor(it) {
+  return isThreePhaseItem(it) ? ["10", "20", "32"] : ["10", "15"];
 }
 
 // "pending" | "pass" | "fail"
@@ -258,6 +285,13 @@ function ItemChecksRow({ item, job, onChange, parts, inputCls }) {
   if (item.equipmentClass === "III") {
     tips.push(e("div", { key: "c3" }, "Class III (extra-low voltage): visual check only. Test the plug-pack or transformer that supplies it as its own item."));
   }
+  if (isThreePhaseItem(item) && !visualFailed(item)) {
+    tips.push(e("div", { key: "3ph" },
+      e("strong", null, "Three-phase (up to 32 A): "),
+      "insulation at 500 V with all actives and neutral joined, to earth. ",
+      lead ? "For a lead or board, polarity means every pin (each active, neutral, earth) goes to the same pin at the other end with nothing crossed or open. " : "",
+      "Check the plug and socket ratings and pin count match."));
+  }
   if (likelySurgeProtected(item) && String(item.insulationTestVoltage || "500") === "500") {
     tips.push(e("div", { key: "mov", className: "flex flex-wrap items-center gap-2" },
       e("span", null, "Surge-protected or electronic: test insulation at 250 V, or use leakage."),
@@ -300,13 +334,15 @@ function ItemChecksRow({ item, job, onChange, parts, inputCls }) {
           (item.repairType === "plug" || item.repairType === "socket") && e("div", { className: "flex flex-col gap-1.5" },
             e("div", { className: "flex flex-wrap items-center gap-2" },
               e("span", { className: "font-semibold" }, item.repairType === "plug" ? "Plug top rating:" : "Socket rating:"),
-              ["10", "15"].map(a => e("button", { key: a, type: "button", onClick: () => {
+              plugRatingsFor(item).map(a => e("button", { key: a, type: "button", onClick: () => {
                   const match = (parts || []).filter(p => p.active !== false && !p.consumable && (item.repairType === "socket" ? /socket/i : /plug/i).test(p.name || "") && new RegExp("\\b" + a + "\\s?A\\b", "i").test(p.name || ""));
                   onChange({ plugRating: a, partId: match.length === 1 ? match[0].id : "",
                     repairDetails: (item.repairType === "plug" ? "Plug top" : "Extension socket") + " replaced (" + a + " A), retested" });
                 }, className: chip(item.plugRating === a, "good") + " px-3" }, a + " A")),
-              !item.plugRating && e("span", { className: "text-amber-700 font-semibold" }, "Pick 10 A or 15 A")),
-            e("p", { className: "text-slate-500" }, "Match the original: a 15 A appliance has the wider earth pin and must get a 15 A plug. Never fit a 10 A plug to a 15 A appliance."),
+              !item.plugRating && e("span", { className: "text-amber-700 font-semibold" }, "Pick " + plugRatingsFor(item).join(" / ") + " A")),
+            e("p", { className: "text-slate-500" }, isThreePhaseItem(item)
+              ? "Match the original: same rating and pin count (4-pin 3P+E or 5-pin 3P+N+E), and check every active, neutral and earth lands on the right pin before retesting."
+              : "Match the original: a 15 A appliance has the wider earth pin and must get a 15 A plug. Never fit a 10 A plug to a 15 A appliance."),
             item.plugRating && e("div", { className: "max-w-sm" },
               e("label", { className: lbl, htmlFor: "pp-" + item.id }, "Part used"),
               e("select", { id: "pp-" + item.id, className: inputCls + " py-1 text-xs", value: item.partId || "", onChange: ev => onChange({ partId: ev.target.value }) },

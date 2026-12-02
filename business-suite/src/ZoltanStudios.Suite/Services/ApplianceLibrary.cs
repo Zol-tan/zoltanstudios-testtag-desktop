@@ -12,8 +12,8 @@ public sealed class Appliance
 }
 
 /// <summary>
-/// The appliance quick-pick used by the job editor. Starts as the same 212
-/// appliances the web app offers, and can be edited under Tools ▸ Appliance
+/// The appliance quick-pick used by the job editor. Starts as the same
+/// appliances the web app offers (247 as of web app 0.11), and can be edited under Tools ▸ Appliance
 /// Library. Stored in Meta as JSON.
 /// </summary>
 public static class ApplianceLibrary

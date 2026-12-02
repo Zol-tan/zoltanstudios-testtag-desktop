@@ -10,7 +10,7 @@
  * Bump CACHE_VERSION whenever you upload new app files.
  */
 
-const CACHE_VERSION = "zs-testtag-v4.0.0";
+const CACHE_VERSION = "zs-testtag-v4.1.0";
 const SHELL_CACHE = CACHE_VERSION + "-shell";
 
 const SHELL_ASSETS = [

@@ -159,7 +159,7 @@ public sealed class ReferenceModule : ModuleBase
     {
         Body.Children.Add(Guide.Callout(
             "This is a summary for use on site, not the Standard. Where it matters — an unusual appliance, a dispute, a client's " +
-            "own risk assessment — check **AS/NZS 3760:2022** itself. Your work is limited to **single-phase 240 V** plug-in equipment; " +
+            "own risk assessment — check **AS/NZS 3760:2022** itself. Your work covers plug-in equipment: **single-phase 240 V**, and **three-phase up to 32 A**; " +
             "generators get an **inspection report** (AS/NZS 3010 observations), never a compliance certificate.", "AccentBrush"));
 
         Body.Children.Add(Guide.Card("The tests, in order", Ui.GCheck, "AccentBrush",

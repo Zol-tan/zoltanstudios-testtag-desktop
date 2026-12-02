@@ -176,7 +176,8 @@ public sealed class CertificateWindow : Window
           + "the Occupational Health and Safety Act 2004 (Vic) and the Occupational Health and "
           + "Safety Regulations 2017. Equipment marked \"Fail\" has been removed from service and "
           + "must not be used until repaired and retested by a competent person. Testing scope is "
-          + "limited to single-phase 230/240V cord-connected equipment and cord assemblies."))
+          + "limited to cord-connected equipment and cord assemblies: single-phase 230/240 V, and "
+          + "three-phase 400/415 V up to 32 A."))
         {
             FontSize = 10, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 20),
         });

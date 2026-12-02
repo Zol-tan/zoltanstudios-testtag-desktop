@@ -209,10 +209,7 @@ const APPLIANCE_DB = [{
     label: "Power Board (RCD-protected)",
     class: "I"
   }, {
-    label: "Extension Lead (industrial, 3-pin)",
-    class: "I"
-  }, {
-    label: "Extension Lead (industrial, 4-pin)",
+    label: "Extension Lead (industrial round-pin, single-phase)",
     class: "I"
   }, {
     label: "Piggyback Plug / Adaptor",
@@ -222,6 +219,125 @@ const APPLIANCE_DB = [{
     class: "I"
   }, {
     label: "Cable Reel / Drum",
+    class: "I"
+  }, {
+    label: "Extension Lead (15 A)",
+    class: "I"
+  }, {
+    label: "Power Board (with USB ports)",
+    class: "I"
+  }, {
+    label: "Lead with 15 A Plug (appliance cord)",
+    class: "I"
+  }, {
+    label: "Double Adaptor / Plug Adaptor",
+    class: "I"
+  }]
+}, {
+  category: "Cables & Chargers",
+  icon: "🔋",
+  defaultType: "standard",
+  items: [{
+    label: "IEC Power Cable C13 (\"kettle\" cord: PC, monitor, printer)",
+    class: "I"
+  }, {
+    label: "IEC Power Cable C15 (hot-condition: urn, kettle base)",
+    class: "I"
+  }, {
+    label: "IEC Power Cable C19 (15 A: server, UPS, large equipment)",
+    class: "I"
+  }, {
+    label: "IEC Power Cable C5 (\"cloverleaf\": laptop brick, projector)",
+    class: "I"
+  }, {
+    label: "IEC Power Cable C7 (\"figure 8\": radio, console, TV)",
+    class: "II"
+  }, {
+    label: "IEC Extension Cable (C13 to C14)",
+    class: "I"
+  }, {
+    label: "IEC Power Cable (other / detachable appliance cord)",
+    class: "I"
+  }, {
+    label: "Plug Pack / AC Adaptor",
+    class: "II"
+  }, {
+    label: "USB Charger / Phone Charger",
+    class: "II"
+  }, {
+    label: "Tablet / Phone Charging Station",
+    class: "II"
+  }, {
+    label: "Power Tool Battery Charger",
+    class: "II"
+  }, {
+    label: "LED Driver / Transformer (plug-in)",
+    class: "II"
+  }]
+}, {
+  category: "Three-Phase (up to 32 A)",
+  icon: "🔺",
+  defaultType: "power_tool",
+  items: [{
+    label: "3-Phase Extension Lead (4-pin, 3P+E)",
+    class: "I"
+  }, {
+    label: "3-Phase Extension Lead (5-pin, 20 A)",
+    class: "I"
+  }, {
+    label: "3-Phase Extension Lead (5-pin, 32 A)",
+    class: "I"
+  }, {
+    label: "3-Phase Cable Reel / Drum",
+    class: "I"
+  }, {
+    label: "3-Phase Adaptor Lead (5-pin to 4-pin / single-phase)",
+    class: "I"
+  }, {
+    label: "3-Phase Portable Distribution Board / Spider Box",
+    class: "I"
+  }, {
+    label: "3-Phase Portable RCD",
+    class: "I",
+    type: "rcd"
+  }, {
+    label: "3-Phase Welder",
+    class: "I"
+  }, {
+    label: "3-Phase Air Compressor",
+    class: "I"
+  }, {
+    label: "3-Phase Concrete Mixer",
+    class: "I"
+  }, {
+    label: "3-Phase Concrete / Floor Saw",
+    class: "I"
+  }, {
+    label: "3-Phase Pump",
+    class: "I"
+  }, {
+    label: "3-Phase Industrial Heater",
+    class: "I"
+  }, {
+    label: "3-Phase Commercial Oven / Combi Oven",
+    class: "I"
+  }, {
+    label: "3-Phase Pizza Oven",
+    class: "I"
+  }, {
+    label: "3-Phase Kiln",
+    class: "I"
+  }, {
+    label: "3-Phase Lathe / Mill / Saw (workshop machine)",
+    class: "I"
+  }, {
+    label: "3-Phase Floor Scrubber / Polisher",
+    class: "I"
+  }, {
+    label: "3-Phase Pressure Washer",
+    class: "I"
+  }, {
+    label: "3-Phase Hoist / Winch",
     class: "I"
   }]
 }, {
@@ -282,16 +398,16 @@ const APPLIANCE_DB = [{
   defaultType: "standard",
   items: [{
     label: "Pedestal Fan",
-    class: "I"
+    class: "II"
   }, {
     label: "Desk Fan",
-    class: "I"
+    class: "II"
   }, {
     label: "Tower Fan",
-    class: "I"
+    class: "II"
   }, {
     label: "Box Fan / Window Fan",
-    class: "I"
+    class: "II"
   }, {
     label: "Portable Air Conditioner",
     class: "I"
@@ -393,7 +509,7 @@ const APPLIANCE_DB = [{
   defaultType: "standard",
   items: [{
     label: "Television",
-    class: "I"
+    class: "II"
   }, {
     label: "Large Format Display",
     class: "I"
@@ -728,7 +844,7 @@ const APPLIANCE_FLAT = APPLIANCE_DB.flatMap(cat => cat.items.map(item => ({
   category: cat.category,
   icon: cat.icon,
   equipmentClass: item.class,
-  itemType: cat.defaultType
+  itemType: item.type || cat.defaultType
 })));
 
 // Quick-pick modal component
@@ -751,11 +867,12 @@ function AppliancePickerModal({
       return matchesQuery && matchesCat;
     });
   }, [query, selectedCategory]);
+  // From the published rates, so the picker can't drift from the estimate.
   const ITEM_TYPE_LABELS = {
-    standard: "Standard ($5.00)",
-    power_tool: "Power Tool ($8.00)",
-    rcd: "RCD ($10.00)",
-    microwave: "Microwave ($12.00)"
+    standard: "Standard ($" + TT_PRICES.standard.toFixed(2) + ")",
+    power_tool: "Power Tool / Heavy ($" + TT_PRICES.power_tool.toFixed(2) + ")",
+    rcd: "RCD ($" + TT_PRICES.rcd.toFixed(2) + ")",
+    microwave: "Microwave ($" + TT_PRICES.microwave.toFixed(2) + ")"
   };
   return /*#__PURE__*/React.createElement("div", {
     className: "fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4",
@@ -780,7 +897,7 @@ function AppliancePickerModal({
       setQuery(e.target.value);
       setSelectedCategory(null);
     },
-    placeholder: "Search appliances... e.g. kettle, drill, fan",
+    placeholder: "Search appliances... e.g. kettle, IEC, 3-phase, drill",
     className: "w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
   })), !query && /*#__PURE__*/React.createElement("div", {
     className: "px-4 pt-3 flex gap-2 flex-wrap"
