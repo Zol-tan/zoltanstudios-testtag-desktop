@@ -1,0 +1,67 @@
+name: Build Web App
+
+# Rebuilds the test and tag web app from modules/ and produces the upload zip
+# (everything in dist/ except index.html) as a downloadable artifact.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "build/**"
+      - "vendor/**"
+      - "assets/**"
+      - "dist/**"
+      - "tailwind.config.js"
+      - ".github/workflows/build-web.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Tailwind
+        run: npm install --no-audit --no-fund --no-save tailwindcss@3
+
+      - name: Build and verify
+        run: node build/build.js --css
+
+      # The committed dist/ must match the modules, or the upload would differ
+      # from the source. (CSS is left out: Tailwind versions can reorder it.)
+      - name: Check dist/ is up to date
+        run: |
+          if ! git diff --quiet -- dist/testtag-app.js; then
+            echo "::error::dist/testtag-app.js doesn't match modules/ - run node build/build.js and commit dist/"
+            git diff --stat -- dist/
+            exit 1
+          fi
+
+      - name: Read the version
+        id: ver
+        run: |
+          v=$(grep -o 'build: web-[^ ]*' dist/testtag-app.html | sed 's/build: //')
+          c=$(grep -o 'zs-testtag-v[0-9.]*' dist/sw.js | head -1)
+          echo "name=testtag-${v:-web}-${c}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage the upload (no index.html - that's the desktop wrapper's splash)
+        run: |
+          mkdir upload
+          cp dist/* upload/
+          rm -f upload/index.html upload/_verify.js
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.ver.outputs.name }}
+          path: upload/
+          retention-days: 90

@@ -54,9 +54,12 @@ any file the page loads or the service worker pre-caches**.
 
 ## Deploying the web app
 
-Each GitHub release (`web-x.y`) has `testtag-web-x.y.zip`: everything in
-`dist/` **except `index.html`**. Extract it into `public_html` (the same folder
-as `testtag-app.html`).
+Every push to `main` that touches the app runs **Actions → Build Web App**,
+which rebuilds from `modules/`, checks `dist/` matches, and attaches the upload
+as an artifact (`testtag-web-x.y-zs-testtag-vN`): everything in `dist/`
+**except `index.html`**. Download it from the run's page and extract it into
+`public_html` (the same folder as `testtag-app.html`). It can also be run by
+hand (Run workflow).
 
 - `dist/index.html` is the desktop wrapper's loading screen. Never upload it -
   it would replace the website's home page.
