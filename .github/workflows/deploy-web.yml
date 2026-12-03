@@ -1,0 +1,81 @@
+name: Deploy Web App
+
+# Puts dist/ live on zoltanstudios.au through the site connector (api/mcp.php).
+# Started by hand (Actions -> Deploy Web App -> Run workflow, or from Claude),
+# then waits for approval on the "production" environment before anything is
+# sent. Every file is backed up on the server; the run summary lists the
+# change ids that undo it.
+#
+# Needs, in Settings -> Environments -> production:
+#   secret   ZS_MCP_KEY  - the "key" from ~/zs-mcp/config.json on the server
+#   variable ZS_MCP_URL  - https://zoltanstudios.au/api/mcp.php
+#   required reviewer    - Ben (so nothing goes live without a tap)
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only show what would change"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Build and check
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.ver.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund --no-save tailwindcss@3
+      - run: node build/build.js --css
+      - name: dist/ matches the source
+        run: |
+          if ! git diff --quiet -- dist/testtag-app.js; then
+            echo "::error::dist/testtag-app.js doesn't match modules/ - rebuild and commit before deploying"
+            exit 1
+          fi
+      - id: ver
+        run: |
+          echo "build=$(grep -o 'build: web-[^ ]*' dist/testtag-app.html | sed 's/build: //')" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy ${{ needs.check.outputs.build }}
+    needs: check
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://zoltanstudios.au/testtag-app.html
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Deploy through the connector
+        env:
+          ZS_MCP_URL: ${{ vars.ZS_MCP_URL }}
+          ZS_MCP_KEY: ${{ secrets.ZS_MCP_KEY }}
+        run: |
+          if [ -z "$ZS_MCP_URL" ] || [ -z "$ZS_MCP_KEY" ]; then
+            echo "::error::Set the ZS_MCP_URL variable and ZS_MCP_KEY secret on the production environment"
+            exit 1
+          fi
+          node build/deploy.js --expect-build "${{ needs.check.outputs.build }}" ${{ inputs.dry_run && '--dry-run' || '' }}
+      - name: Check the live page
+        if: ${{ !inputs.dry_run }}
+        run: |
+          sleep 5
+          live=$(curl -fsSL "https://zoltanstudios.au/testtag-app.html?nocache=$GITHUB_RUN_ID" | grep -o 'build: web-[^ ]*' | sed 's/build: //' || true)
+          echo "Live page reports: ${live:-nothing}"
+          if [ "$live" != "${{ needs.check.outputs.build }}" ]; then
+            echo "::warning::The live page says '${live}', expected '${{ needs.check.outputs.build }}' (server cache?)"
+          fi

@@ -67,6 +67,10 @@ hand (Run workflow).
   on the server is the fixed one and this repo doesn't have it yet.
 - The PHP API is in `server/api/` and is uploaded separately (no `config.php`).
 
+To put `dist/` live without cPanel: **Actions → Deploy Web App** (needs the site
+connector, `server/api/mcp.php`, set up once - see `docs/CONNECTOR.md`). It waits
+for approval, backs up every file it replaces, and lists change ids to undo it.
+
 ## Where things live
 
 | Module | Contains |
