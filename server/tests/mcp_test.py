@@ -23,7 +23,7 @@ c,r=post({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersio
 check("initialize", c==200 and r["result"]["protocolVersion"]=="2025-06-18" and "tools" in r["result"]["capabilities"])
 c,r=post({"jsonrpc":"2.0","method":"notifications/initialized"}); check("notification -> 202", c==202 and r is None)
 c,r=post({"jsonrpc":"2.0","id":2,"method":"tools/list"}); names=[t["name"] for t in r["result"]["tools"]]
-check("tools/list has 10 tools", len(names)==10, str(names))
+check("tools/list has 13 tools", len(names)==13, str(names))
 c,r=post({"jsonrpc":"2.0","id":3,"method":"tools/list"}, key=None); check("no key -> 401", c==401)
 c,r=post({"jsonrpc":"2.0","id":3,"method":"tools/list"}, key="zsk_wrong"); check("wrong key -> 401", c==401)
 # bearer

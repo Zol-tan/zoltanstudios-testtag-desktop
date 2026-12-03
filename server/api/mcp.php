@@ -3,8 +3,10 @@
 // mcp.php - ZoltanStudios site connector for Claude (Model Context Protocol)
 // ===========================================================================
 //
-// Lets Claude read and update the website's files (public_html) as a custom
-// connector. Runs as the cPanel user, so it needs no cPanel password.
+// Lets Claude read and update the website's files (public_html) and use the
+// cPanel account (email, domains, DNS, databases, SSL, PHP, cron, backups)
+// as a custom connector. Runs as the cPanel user; cPanel calls use an API
+// token kept in ~/zs-mcp/config.json and go to cPanel on this same server.
 //
 // Safety:
 //   - Every request needs the key from ~/zs-mcp/config.json, sent in the
@@ -25,7 +27,7 @@
 
 declare(strict_types=1);
 
-const ZS_MCP_VERSION   = '1.0.0';
+const ZS_MCP_VERSION   = '1.1.0';
 const ZS_MAX_READ      = 2 * 1024 * 1024;   // 2 MB
 const ZS_MAX_WRITE     = 8 * 1024 * 1024;   // 8 MB
 const ZS_MAX_LIST      = 2000;
@@ -558,7 +560,220 @@ function tool_file_hashes(array $a): string {
     return json_encode($out, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
 }
 
+// ---------------------------------------------------------------------------
+// cPanel (UAPI and cPanel API 2) - needs "cpanel_token" in ~/zs-mcp/config.json
+// ---------------------------------------------------------------------------
+//
+// The token is a cPanel API token (cPanel > Security > Manage API Tokens).
+// Calls go to cPanel on this same server (https://127.0.0.1:2083), so the
+// token never leaves the machine.
+//
+// Two tools so Claude's per-tool permissions can differ:
+//   cpanel_read   - only functions that look things up (list/get/fetch...)
+//   cpanel_change - anything else; set it to "ask every time" in Claude
+// Some modules are refused outright because they would hand out more access
+// than the connector itself has (tokens, passwords, logins, SSH keys, team
+// users) or get round the file rules (Fileman).
+
+const ZS_CP_BLOCKED = [
+    'Tokens' => 'API tokens', 'Passwd' => 'the cPanel password', 'TwoFactorAuth' => 'two-factor sign-in',
+    'Session' => 'login sessions', 'Team' => 'team users', 'TeamRoles' => 'team users', 'UserManager' => 'sub-accounts',
+    'SubAccount' => 'sub-accounts', 'Market' => 'purchases', 'Fileman' => 'files (use the file tools - they keep backups)',
+    'SSH' => 'SSH access and keys', 'ExternalAuthentication' => 'external sign-in links', 'Contactus' => 'support tickets',
+];
+const ZS_CP_READ_VERBS   = ['list', 'get', 'fetch', 'count', 'show', 'search', 'check', 'view', 'find', 'stat', 'stats', 'is', 'has', 'parse', 'validate', 'retrieve', 'lookup', 'describe', 'info', 'query', 'listpops', 'listcron'];
+const ZS_CP_CHANGE_VERBS = ['set', 'add', 'delete', 'del', 'remove', 'create', 'edit', 'update', 'install', 'uninstall', 'enable', 'disable',
+    'start', 'stop', 'restart', 'change', 'save', 'upload', 'mass', 'suspend', 'unsuspend', 'restore', 'reset', 'request', 'generate',
+    'import', 'send', 'purge', 'clear', 'move', 'rename', 'modify', 'store', 'apply', 'toggle', 'run', 'terminate', 'kill', 'cancel',
+    'approve', 'unset', 'put', 'write', 'copy', 'passwd', 'fullbackup', 'backup', 'empty', 'flush', 'trash', 'park', 'unpark', 'addpop', 'delpop'];
+const ZS_CP_READ_EXTRA = ['DomainInfo::domains_data', 'DomainInfo::single_domain_data', 'SSL::installed_hosts', 'SSL::installed_host',
+    'LangPHP::php_get_vhost_versions', 'LangPHP::php_get_installed_versions', 'LangPHP::php_ini_get_user_content',
+    'LangPHP::php_ini_get_user_basic_directives', 'Mysql::locate_server', 'Email::list_pops_with_disk', 'Bandwidth::query',
+    'ResourceUsage::get_usages', 'Cron::listcron', 'Variables::get_user_information', 'Ftp::list_ftp_with_disk'];
+
+function zs_cp_is_read(string $module, string $func): bool {
+    if (in_array("$module::$func", ZS_CP_READ_EXTRA, true)) return true;
+    $words = preg_split('/_+/', strtolower($func));
+    foreach ($words as $w) {
+        foreach (ZS_CP_CHANGE_VERBS as $v) if ($w === $v || strpos($w, $v) === 0 && in_array($v, ['add', 'del', 'set', 'update', 'delete', 'remove', 'create', 'edit', 'passwd'], true)) return false;
+    }
+    foreach (ZS_CP_READ_VERBS as $v) if (strpos($words[0], $v) === 0) return true;
+    return false;
+}
+
+function zs_cp_redact(array $params): array {
+    $out = [];
+    foreach ($params as $k => $v) $out[$k] = preg_match('/pass|secret|token|key|cert|crt|private|auth/i', (string)$k) ? '***' : $v;
+    return $out;
+}
+
+function zs_cp_config(): array {
+    $cfg = zs_config();
+    $token = trim((string)($cfg['cpanel_token'] ?? ''));
+    if ($token === '') {
+        throw new ZsToolError('cPanel isn\'t connected yet. In cPanel go to Security > Manage API Tokens > Create, then add '
+            . '"cpanel_token": "<the token>" to zs-mcp/config.json in your home folder (next to "key").');
+    }
+    $user = trim((string)($cfg['cpanel_user'] ?? ''));
+    if ($user === '') $user = function_exists('posix_getpwuid') && function_exists('posix_geteuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? '') : '';
+    if ($user === '') $user = get_current_user();
+    $base = rtrim((string)($cfg['cpanel_base'] ?? 'https://127.0.0.1:2083'), '/');
+    return ['token' => $token, 'user' => $user, 'base' => $base];
+}
+
+// Call cPanel. $api 3 = UAPI (/execute), 2 = cPanel API 2 (/json-api/cpanel).
+// Returns the decoded JSON.
+function zs_cp_call(string $module, string $func, array $params, int $api = 3): array {
+    if (!preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}$/', $module) || !preg_match('/^[A-Za-z][A-Za-z0-9_]{0,99}$/', $func)) {
+        throw new ZsToolError('Module and function names are letters, digits and _ only');
+    }
+    if (isset(ZS_CP_BLOCKED[$module])) {
+        throw new ZsToolError("The $module module ({$module}: " . ZS_CP_BLOCKED[$module] . ') is off-limits through the connector');
+    }
+    $flat = [];
+    foreach ($params as $k => $v) {
+        if (!preg_match('/^[A-Za-z0-9_.\-]{1,100}$/', (string)$k)) throw new ZsToolError("Bad parameter name: $k");
+        if (is_bool($v)) $v = $v ? 1 : 0;
+        if (is_array($v) || is_object($v)) throw new ZsToolError("Parameter $k must be a single value (for lists cPanel uses name-1, name-2, ...)");
+        $flat[(string)$k] = (string)$v;
+    }
+    $c = zs_cp_config();
+    if ($api === 2) {
+        $url = $c['base'] . '/json-api/cpanel';
+        $flat = ['cpanel_jsonapi_user' => $c['user'], 'cpanel_jsonapi_apiversion' => '2',
+                 'cpanel_jsonapi_module' => $module, 'cpanel_jsonapi_func' => $func] + $flat;
+    } else {
+        $url = $c['base'] . '/execute/' . $module . '/' . $func;
+    }
+    $body = http_build_query($flat, '', '&', PHP_QUERY_RFC3986);
+    $local = (bool)preg_match('#^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$#', $c['base']);
+    $headers = ['Authorization: cpanel ' . $c['user'] . ':' . $c['token'], 'Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'];
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 90, CURLOPT_CONNECTTIMEOUT => 10,
+            // cPanel's own certificate isn't issued for 127.0.0.1; only skip the check for this machine.
+            CURLOPT_SSL_VERIFYPEER => !$local, CURLOPT_SSL_VERIFYHOST => $local ? 0 : 2,
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($raw === false) throw new ZsToolError("Couldn't reach cPanel at {$c['base']}: $err");
+    } else {
+        $ctx = stream_context_create([
+            'http' => ['method' => 'POST', 'header' => implode("\r\n", $headers), 'content' => $body, 'timeout' => 90, 'ignore_errors' => true],
+            'ssl' => ['verify_peer' => !$local, 'verify_peer_name' => !$local],
+        ]);
+        $raw = @file_get_contents($url, false, $ctx);
+        $code = 0;
+        foreach ($http_response_header ?? [] as $h) if (preg_match('#^HTTP/\S+\s+(\d+)#', $h, $m)) $code = (int)$m[1];
+        if ($raw === false) throw new ZsToolError("Couldn't reach cPanel at {$c['base']}");
+    }
+    if ($code === 401 || $code === 403) {
+        throw new ZsToolError("cPanel refused the API token ($code). Check cpanel_token (and cpanel_user if set) in zs-mcp/config.json, and that the token hasn't expired.");
+    }
+    $json = json_decode((string)$raw, true);
+    if (!is_array($json)) throw new ZsToolError("cPanel answered HTTP $code with something that isn't JSON: " . substr(trim(strip_tags((string)$raw)), 0, 300));
+    return $json;
+}
+
+// Turn a cPanel reply into [ok, data, problems].
+function zs_cp_unpack(array $r, int $api): array {
+    if ($api === 2) {
+        $res = $r['cpanelresult'] ?? [];
+        $ok = (int)($res['event']['result'] ?? 0) === 1 && empty($res['error']);
+        $problems = array_values(array_filter([(string)($res['error'] ?? ''), (string)($res['data'][0]['reason'] ?? '')]));
+        if (isset($res['data'][0]['result']) && (int)$res['data'][0]['result'] === 0) $ok = false;
+        return [$ok, $res['data'] ?? null, $problems];
+    }
+    $ok = (int)($r['status'] ?? 0) === 1;
+    $problems = array_merge((array)($r['errors'] ?? []), $ok ? [] : (array)($r['messages'] ?? []));
+    $extra = array_merge((array)($r['warnings'] ?? []), $ok ? (array)($r['messages'] ?? []) : []);
+    return [$ok, ['data' => $r['data'] ?? null] + ($extra ? ['notes' => $extra] : []) + (!empty($r['metadata']['paginate']) ? ['paginate' => $r['metadata']['paginate']] : []), $problems];
+}
+
+function zs_cp_text($data): string {
+    $t = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if (strlen($t) > 150000) $t = substr($t, 0, 150000) . "\n... (cut at 150 KB - narrow the request)";
+    return $t;
+}
+
+function zs_cp_tool(array $a, bool $change): string {
+    $module = trim((string)zs_arg($a, 'module', ''));
+    $func = trim((string)zs_arg($a, 'function', ''));
+    $api = (int)zs_arg($a, 'api_version', 3) === 2 ? 2 : 3;
+    $params = zs_arg($a, 'params', []);
+    if (!is_array($params)) $params = [];
+    if (!$change && !zs_cp_is_read($module, $func)) {
+        throw new ZsToolError("$module::$func looks like it changes something, so it has to go through cpanel_change (which Ben can set to ask first).");
+    }
+    $r = zs_cp_call($module, $func, $params, $api);
+    [$ok, $data, $problems] = zs_cp_unpack($r, $api);
+    if ($change) {
+        zs_log(['cpanel' => "$module::$func", 'api' => $api, 'params' => zs_cp_redact($params), 'ok' => $ok,
+                'reason' => (string)zs_arg($a, 'reason', ''), 'problems' => $problems]);
+    }
+    if (!$ok) throw new ZsToolError("cPanel said no to $module::$func: " . ($problems ? implode(' | ', $problems) : 'no reason given') . "\n" . zs_cp_text($data));
+    return "$module::$func" . ($api === 2 ? ' (API 2)' : '') . " - OK\n" . zs_cp_text($data);
+}
+
+function tool_cpanel_read(array $a): string { return zs_cp_tool($a, false); }
+function tool_cpanel_change(array $a): string { return zs_cp_tool($a, true); }
+
+function tool_cpanel_overview(array $a): string {
+    zs_cp_config();   // clear message if not set up
+    $parts = [];
+    $try = function (string $title, string $m, string $f, array $p = [], int $api = 3, ?callable $fmt = null) use (&$parts) {
+        try {
+            [$ok, $data, $problems] = zs_cp_unpack(zs_cp_call($m, $f, $p, $api), $api);
+            $d = $api === 2 ? $data : ($data['data'] ?? null);
+            $parts[] = "== $title\n" . ($ok ? ($fmt ? $fmt($d) : zs_cp_text($d)) : 'cPanel said: ' . implode(' | ', $problems));
+        } catch (ZsToolError $e) {
+            $parts[] = "== $title\n" . $e->getMessage();
+        }
+    };
+    $names = function ($rows, string $key) { return implode("\n", array_map(function ($r) use ($key) { return '- ' . (is_array($r) ? ($r[$key] ?? json_encode($r)) : $r); }, (array)$rows)) ?: '(none)'; };
+    $try('Domains', 'DomainInfo', 'list_domains', [], 3, function ($d) {
+        $o = ['main: ' . ($d['main_domain'] ?? '?')];
+        foreach (['addon_domains' => 'addon', 'sub_domains' => 'sub', 'parked_domains' => 'alias'] as $k => $l) foreach ((array)($d[$k] ?? []) as $x) $o[] = "$l: $x";
+        return implode("\n", $o);
+    });
+    $try('Disk and limits', 'Quota', 'get_quota_info', [], 3, function ($d) {
+        $u = (float)($d['megabytes_used'] ?? 0); $l = (float)($d['megabyte_limit'] ?? 0);
+        return 'disk: ' . round($u) . ' MB used' . ($l > 0 ? ' of ' . round($l) . ' MB (' . round(100 * $u / $l) . '%)' : ' (no limit)')
+            . (isset($d['inodes_used']) ? "\nfiles (inodes): " . $d['inodes_used'] . (!empty($d['inode_limit']) ? ' of ' . $d['inode_limit'] : '') : '');
+    });
+    $try('Email accounts', 'Email', 'list_pops', [], 3, function ($d) use ($names) { return $names($d, 'email'); });
+    $try('Email forwarders', 'Email', 'list_forwarders', [], 3, function ($d) {
+        return implode("\n", array_map(function ($r) { return '- ' . ($r['dest'] ?? '?') . ' -> ' . ($r['forward'] ?? '?'); }, (array)$d)) ?: '(none)';
+    });
+    $try('MySQL databases', 'Mysql', 'list_databases', [], 3, function ($d) {
+        return implode("\n", array_map(function ($r) { return '- ' . ($r['database'] ?? '?') . ' (' . round(((float)($r['disk_usage'] ?? 0)) / 1048576, 1) . ' MB; users: ' . implode(', ', (array)($r['users'] ?? [])) . ')'; }, (array)$d)) ?: '(none)';
+    });
+    $try('SSL certificates', 'SSL', 'installed_hosts', [], 3, function ($d) {
+        return implode("\n", array_map(function ($r) {
+            $c = $r['certificate'] ?? [];
+            $until = isset($c['not_after']) ? gmdate('Y-m-d', (int)$c['not_after']) : '?';
+            $days = isset($c['not_after']) ? (int)floor(((int)$c['not_after'] - time()) / 86400) : null;
+            return '- ' . implode(', ', (array)($r['domains'] ?? [$r['servername'] ?? '?'])) . " - expires $until" . ($days !== null ? " ($days days)" : '')
+                . (!empty($c['issuer.organizationName']) ? ', ' . $c['issuer.organizationName'] : '');
+        }, (array)$d)) ?: '(none)';
+    });
+    $try('PHP versions', 'LangPHP', 'php_get_vhost_versions', [], 3, function ($d) {
+        return implode("\n", array_map(function ($r) { return '- ' . ($r['vhost'] ?? '?') . ': ' . ($r['version'] ?? '?'); }, (array)$d)) ?: '(none)';
+    });
+    $try('Cron jobs', 'Cron', 'listcron', [], 2, function ($d) {
+        $rows = array_filter((array)$d, function ($r) { return is_array($r) && isset($r['command']); });
+        return implode("\n", array_map(function ($r) { return '- ' . implode(' ', [$r['minute'] ?? '*', $r['hour'] ?? '*', $r['day'] ?? '*', $r['month'] ?? '*', $r['weekday'] ?? '*']) . '  ' . $r['command']; }, $rows)) ?: '(none)';
+    });
+    return implode("\n\n", $parts);
+}
+
 $ZS_HANDLERS = [
+    'cpanel_overview' => 'tool_cpanel_overview', 'cpanel_read' => 'tool_cpanel_read', 'cpanel_change' => 'tool_cpanel_change',
     'file_hashes' => 'tool_file_hashes',
     'list_files' => 'tool_list_files', 'read_file' => 'tool_read_file', 'write_file' => 'tool_write_file',
     'move_to_trash' => 'tool_move_to_trash', 'list_changes' => 'tool_list_changes', 'undo_change' => 'tool_undo_change',
@@ -567,6 +782,42 @@ $ZS_HANDLERS = [
 
 function zs_tool_list(): array {
     $tools = zs_tools();
+    $cpArgs = [
+        'module' => ['type' => 'string', 'description' => 'cPanel module, e.g. Email, DomainInfo, DNS, Mysql, SSL, LangPHP, Quota, StatsBar, Backup, Cron (API 2).'],
+        'function' => ['type' => 'string', 'description' => 'Function in that module, e.g. list_pops, parse_zone, list_databases.'],
+        'params' => ['type' => 'object', 'description' => 'Parameters as name: value (single values; lists use name-1, name-2...).', 'additionalProperties' => true],
+        'api_version' => ['type' => 'integer', 'enum' => [3, 2], 'default' => 3, 'description' => '3 = UAPI (default). 2 = cPanel API 2, only for things UAPI lacks (Cron::listcron/add_line/edit_line/remove_line, ZoneEdit).'],
+    ];
+    $tools[] = [
+        'name' => 'cpanel_overview',
+        'title' => 'cPanel overview',
+        'description' => 'One look at the cPanel account: domains, disk use, email accounts and forwarders, MySQL databases, SSL certificates and expiry, PHP versions, cron jobs.',
+        'inputSchema' => ['type' => 'object', 'properties' => new stdClass()],
+        'annotations' => ['readOnlyHint' => true],
+    ];
+    $tools[] = [
+        'name' => 'cpanel_read',
+        'title' => 'cPanel: look something up',
+        'description' => 'Run a cPanel UAPI (or API 2) function that only reads - names starting list/get/fetch/check/count/show/search... '
+            . 'Useful: DomainInfo::list_domains, DomainInfo::domains_data; Email::list_pops, list_forwarders, list_default_address, get_spam_settings, list_mx_records; '
+            . 'DNS::parse_zone {zone}; Mysql::list_databases, list_users; SSL::installed_hosts, list_certs; LangPHP::php_get_vhost_versions; '
+            . 'Quota::get_quota_info; StatsBar::get_stats {display: "bandwidthusage|diskusage|emailaccounts|sqldatabases"}; Backup::list_backups; '
+            . 'Bandwidth::query {grouping: "domain"}; Cron::listcron (api_version 2). Anything that changes something is refused here - use cpanel_change.',
+        'inputSchema' => ['type' => 'object', 'properties' => $cpArgs, 'required' => ['module', 'function']],
+        'annotations' => ['readOnlyHint' => true],
+    ];
+    $tools[] = [
+        'name' => 'cpanel_change',
+        'title' => 'cPanel: make a change',
+        'description' => 'Run a cPanel UAPI (or API 2) function that changes the account: email accounts (Email::add_pop, passwd_pop, delete_pop, add_forwarder), '
+            . 'DNS records (DNS::mass_edit_zone with the serial from DNS::parse_zone), databases (Mysql::create_database, create_user, set_privileges_on_database), '
+            . 'PHP version (LangPHP::php_set_vhost_versions), AutoSSL (SSL::start_autossl_check), backups (Backup::fullbackup_to_homedir), cron (API 2 Cron::add_line). '
+            . 'Logged (passwords hidden). Tokens, passwords, sessions, team users, SSH and Fileman are refused. Say what you are about to do and why in "reason".',
+        'inputSchema' => ['type' => 'object', 'properties' => $cpArgs + [
+            'reason' => ['type' => 'string', 'description' => 'What this is for - goes in the change log.'],
+        ], 'required' => ['module', 'function', 'reason']],
+        'annotations' => ['destructiveHint' => true, 'readOnlyHint' => false],
+    ];
     $tools[] = [
         'name' => 'file_hashes',
         'title' => 'File checksums',
@@ -612,8 +863,10 @@ function zs_rpc(array $msg): ?array {
                 'protocolVersion' => in_array($want, ZS_PROTOCOLS, true) ? $want : ZS_PROTOCOLS[0],
                 'capabilities' => ['tools' => ['listChanged' => false]],
                 'serverInfo' => ['name' => 'zoltanstudios-site', 'title' => 'ZoltanStudios website (cPanel)', 'version' => ZS_MCP_VERSION],
-                'instructions' => 'Files of zoltanstudios.au (public_html). Every write is backed up and logged; use list_changes and undo_change to roll back. '
-                    . 'Read a file (and pass its sha256 as expected_sha256) before replacing it. config.php and customer uploads are off-limits.',
+                'instructions' => 'The zoltanstudios.au cPanel account and website. Files (public_html): every write is backed up and logged; use list_changes '
+                    . 'and undo_change to roll back; read a file (and pass its sha256 as expected_sha256) before replacing it; config.php and customer uploads are off-limits. '
+                    . 'cPanel: start with cpanel_overview; look things up with cpanel_read; changes go through cpanel_change and cannot be undone by undo_change, '
+                    . 'so read the current state first and tell Ben what will change.',
             ]);
         case 'ping':
             return $ok(new stdClass());
