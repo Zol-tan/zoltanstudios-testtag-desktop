@@ -26,6 +26,19 @@ function JobListView({
   const [pushingAll, setPushingAll] = useState(false);
   const [pushStatus, setPushStatus] = useState("");
   const [pushingId, setPushingId] = useState(null);
+  // Retest reminders panel; the morning email links to #reminders.
+  const [showReminders, setShowReminders] = useState(() => {
+    try { return window.location.hash === '#reminders'; } catch (e) { return false; }
+  });
+  React.useEffect(() => {
+    const onHash = () => { if (window.location.hash === '#reminders') setShowReminders(true); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const closeReminders = () => {
+    setShowReminders(false);
+    try { if (window.location.hash === '#reminders') history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+  };
   const persistServerCfg = cfg => {
     setServerCfg(cfg);
     saveServerConfig(cfg);
@@ -220,7 +233,9 @@ function JobListView({
     onChange: e => setQuery(e.target.value),
     placeholder: "Search by client, company, or site address...",
     className: `${inputCls} pl-9`
-  })), (function () {
+  })), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
+    onClose: closeReminders
+  }), (function () {
   return /*#__PURE__*/React.createElement("div", {
     className: "flex items-center gap-2 flex-wrap mb-4"
   }, /*#__PURE__*/React.createElement("button", {
@@ -235,7 +250,13 @@ function JobListView({
       setRetestFilter(retestFilter === 'due' ? 'all' : 'due');
     },
     className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (retestFilter === 'due' ? 'bg-amber-500 text-white border-amber-500' : 'border-amber-300 text-amber-700 hover:bg-amber-50')
-  }, "Retest due (", dueCounts.overdue + dueCounts['due-soon'], ")"), dueCounts.overdue > 0 && /*#__PURE__*/React.createElement("span", {
+  }, "Retest due (", dueCounts.overdue + dueCounts['due-soon'], ")"), (serverCfg.token || serverCfg.session) && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: function () {
+      setShowReminders(!showReminders);
+    },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showReminders ? 'bg-blue-600 text-white border-blue-600' : 'border-blue-300 text-blue-700 hover:bg-blue-50')
+  }, "\u2709 Reminders"), dueCounts.overdue > 0 && /*#__PURE__*/React.createElement("span", {
     className: "text-xs font-semibold px-3 py-1.5 rounded-full bg-red-100 text-red-700"
   }, dueCounts.overdue, " overdue"), dueCounts.upcoming > 0 && retestFilter === 'all' && /*#__PURE__*/React.createElement("span", {
     className: "text-xs text-slate-400"
