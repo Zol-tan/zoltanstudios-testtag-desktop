@@ -9,8 +9,8 @@
 // token kept in ~/zs-mcp/config.json and go to cPanel on this same server.
 //
 // Safety:
-//   - Every request needs the key from ~/zs-mcp/config.json, sent in the
-//     X-ZS-Key header (or "Authorization: Bearer <key>").
+//   - Every request needs the key from ~/zs-mcp/config.json: in the address
+//     (?key=...), the X-ZS-Key header, or "Authorization: Bearer <key>".
 //   - Only public_html. Never config.php, .htpasswd, .user.ini, php.ini, the
 //     customer photo store (testtag_uploads) or anything in .git.
 //   - Every overwrite backs up the old file first; nothing is deleted (it is
@@ -27,7 +27,7 @@
 
 declare(strict_types=1);
 
-const ZS_MCP_VERSION   = '1.1.0';
+const ZS_MCP_VERSION   = '1.1.1';
 const ZS_MAX_READ      = 2 * 1024 * 1024;   // 2 MB
 const ZS_MAX_WRITE     = 8 * 1024 * 1024;   // 8 MB
 const ZS_MAX_LIST      = 2000;
@@ -88,6 +88,9 @@ function zs_config(): array {
 }
 
 function zs_given_key(): string {
+    // In the address (https://.../mcp.php?key=zsk_...): for connectors added
+    // with no sign-in, which is the simplest setup in Claude.
+    if (isset($_GET['key']) && is_string($_GET['key']) && $_GET['key'] !== '') return trim($_GET['key']);
     $h = $_SERVER['HTTP_X_ZS_KEY'] ?? '';
     if ($h !== '') return trim($h);
     $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';

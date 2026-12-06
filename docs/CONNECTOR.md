@@ -49,10 +49,10 @@ Everything it changes is logged in `~/zs-mcp/log.jsonl` (outside `public_html`).
    `public_html`) → `zs-mcp` → `config.json` → Edit. Copy the `zsk_…` value.
    (Show hidden files isn't needed; the folder isn't hidden.)
 4. **Add the connector in Claude:** Customize → Connectors → Add custom connector.
-   - URL: `https://zoltanstudios.au/api/mcp.php`
-   - Sign-in method: **API key**; paste the key; Send as: **Authorization: Bearer**
-     (or Custom header `X-ZS-Key` - both work; tested on the live LiteSpeed server).
-   - A connector can't be edited: to change the key, remove it (three-dot menu) and add it again.
+   - Simplest: URL `https://zoltanstudios.au/api/mcp.php?key=zsk_...` (your key in the address),
+     no sign-in. Keep this URL private - it works like a password.
+   - Or: URL without `?key=`, Sign-in method **API key**, Send as **Authorization: Bearer**.
+   - A connector can't be edited: to change it, remove it (three-dot menu) and add it again.
 5. **Connect cPanel:** cPanel → Security → **Manage API Tokens** → Create.
    Name it `claude`; an expiry date is a good idea (you'll redo this step then).
    Copy the token (cPanel shows it once). Edit `zs-mcp/config.json` again so it reads:
