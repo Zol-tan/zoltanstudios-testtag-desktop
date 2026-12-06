@@ -81,6 +81,18 @@ check("digest lists Bob (no email, phone) and Hal; not Sam (reminded), not Dana 
 check("digest links to the app's reminders", "testtag-app.html#reminders" in dh)
 out=subprocess.run(["php","-d","sendmail_path="+W+"/sendmail.sh", W+"/www/api/reminders.php","digest"],capture_output=True,text=True,cwd=W+"/www/api")
 check("second digest run sends nothing", out.returncode==0 and len(mails())==1)
+# Any time frame, typed addresses
+open(W+"/mailbox","w").close()
+c,d=req("send", body={"jobIds":["jE"]}); check("Eve (due in 20 days) can be sent now", d["data"]["results"][0]["status"]=="sent", d)
+c,d=req("send", body={"jobIds":["jC"], "to":{"jC":"Bob@BobBuilds.test"}}); r=d["data"]["results"][0]
+check("Bob (no email on file) sent to a typed address", r["status"]=="sent" and r["to"]=="bob@bobbuilds.test", r)
+check("typed address used in the email", any("bob@bobbuilds.test" in m for m in mails()))
+c,d=req("send", body={"jobIds":["jC"], "to":{"jC":"not-an-email"}, "force":True}); r=d["data"]["results"][0]
+check("bad typed address refused", r["status"]=="skipped" and "valid" in r["reason"], r)
+c,d=req("send", body={"jobIds":["jC"], "to":{"jC":"dana@deedental.test"}, "force":True}); r=d["data"]["results"][0]
+check("typed address that unsubscribed is still respected", r["status"]=="skipped" and "Unsubscribed" in r["reason"], r)
+c,d=req("due", {"days":365}); ids365={r["jobId"] for r in d["data"]["rows"]}
+check("12-month range includes Fay (200 days)", "jF" in ids365)
 log=open(W+"/server.log").read()
 check("no PHP warnings/notices in server log", not re.search(r"PHP (Warning|Notice|Deprecated|Fatal)", log), re.findall(r"PHP (?:Warning|Notice|Deprecated|Fatal).*", log)[:3])
 print(f"\n{len(fails)} failed")

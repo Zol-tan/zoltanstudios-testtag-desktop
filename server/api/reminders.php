@@ -9,7 +9,7 @@
 //
 //   due          GET   [days]           admin / token  -> sites due within N days or overdue
 //   preview      GET   jobId            admin / token  -> {to, subject, html}
-//   send         POST  jobIds[], force  admin / token  -> result per job (one email per site)
+//   send         POST  jobIds[], force, to{jobId: email}  -> result per job (one email per site)
 //   optouts      GET                    admin / token  -> unsubscribed addresses
 //   optin        POST  email            admin / token  -> undo an unsubscribe (customer asked)
 //   unsubscribe  GET/POST  t            public         -> confirm page, then opt out
@@ -307,12 +307,22 @@ switch (action()) {
         if (!is_array($ids) || !$ids) json_error(400, 'Pick at least one customer.');
         if (count($ids) > REMINDER_MAX_PER_SEND) json_error(400, 'Send at most ' . REMINDER_MAX_PER_SEND . ' at a time.');
         $force = !empty(input()['force']);
+        // Addresses typed in the app for customers with no email on file: {jobId: email}
+        $toOverride = input()['to'] ?? [];
+        if (!is_array($toOverride)) $toOverride = [];
+        $optouts = rem_optouts();
         $results = [];
         foreach ($ids as $id) {
             $id = trim((string)$id);
             $rows = rem_due_rows(0, $id);
             if (!$rows) { $results[] = ['jobId' => $id, 'status' => 'skipped', 'reason' => 'Job not found']; continue; }
             $r = $rows[0];
+            $typed = strtolower(trim((string)($toOverride[$id] ?? '')));
+            if ($typed !== '') {
+                if (!filter_var($typed, FILTER_VALIDATE_EMAIL)) { $results[] = ['jobId' => $id, 'clientName' => $r['clientName'], 'status' => 'skipped', 'reason' => "$typed isn't a valid email address"]; continue; }
+                $r['email'] = $typed;
+                $r['optedOut'] = isset($optouts[$typed]);
+            }
             $base = ['jobId' => $id, 'clientName' => $r['clientName'], 'to' => $r['email']];
             if ($r['email'] === '') { $results[] = $base + ['status' => 'skipped', 'reason' => 'No email address']; continue; }
             if ($r['optedOut']) { $results[] = $base + ['status' => 'skipped', 'reason' => 'Unsubscribed from reminders']; continue; }
