@@ -94,9 +94,7 @@ for (const dir of ["vendor", "assets"]) {
 }
 
 // Everything the page loads and the service worker pre-caches must be here.
-// capture.html is the only exception: the live copy on the server is the
-// fixed one (0.5) and isn't in this repo yet, so it's never shipped from here.
-const SERVER_ONLY = ["capture.html"];
+const SERVER_ONLY = [];
 const html = fs.readFileSync(path.join(DIST, "testtag-app.html"), "utf8");
 const sw = fs.readFileSync(path.join(DIST, "sw.js"), "utf8");
 const shellBlock = (sw.match(/SHELL_ASSETS\s*=\s*\[([\s\S]*?)\]/) || [])[1] || "";

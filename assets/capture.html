@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+<title>Capture — ZoltanStudios</title>
+<meta name="theme-color" content="#0f172a">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;
+    background:#0f172a;color:#e2e8f0;min-height:100vh;
+    padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  header{display:flex;align-items:center;gap:10px;margin-bottom:20px}
+  .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);
+        display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff}
+  .brand{font-size:15px;font-weight:700}
+  .sub{font-size:11px;color:#64748b}
+
+  .card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:16px;margin-bottom:14px}
+  h2{font-size:14px;font-weight:700;margin-bottom:4px}
+  .hint{font-size:12px;color:#94a3b8;line-height:1.5}
+
+  button{font-family:inherit;border:0;border-radius:11px;font-weight:600;font-size:15px;cursor:pointer}
+  .big{width:100%;padding:16px;background:#2563eb;color:#fff;margin-top:12px}
+  .big:active{background:#1d4ed8}
+  .big.grey{background:#334155;color:#e2e8f0}
+  .big.green{background:#059669}
+  .big:disabled{opacity:.5}
+  .row{display:flex;gap:8px;margin-top:10px}
+  .row button{flex:1;padding:12px}
+
+  input[type=file]{display:none}
+
+  /* Signature pad */
+  #padWrap{background:#fff;border-radius:11px;margin-top:12px;overflow:hidden}
+  #pad{display:block;width:100%;height:200px;touch-action:none}
+
+  .thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .thumb{width:64px;height:64px;border-radius:8px;object-fit:cover;border:1px solid #334155}
+
+  #toast{
+    position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+    background:#059669;color:#fff;padding:13px 16px;border-radius:11px;
+    font-size:14px;font-weight:600;text-align:center;display:none;z-index:99
+  }
+  #toast.err{background:#b91c1c}
+  .center{text-align:center;padding:40px 16px}
+  .center .icon{font-size:40px;margin-bottom:12px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Z</div>
+  <div>
+    <div class="brand">ZoltanStudios</div>
+    <div class="sub">Photo &amp; Signature Capture</div>
+  </div>
+</header>
+
+<div id="app"><div class="center"><div class="hint">Checking link…</div></div></div>
+<div id="toast"></div>
+
+<script>
+// Phone capture page: photos and/or a signature for the laptop.
+// The link carries a one-job token (?t=...). The laptop decides what this
+// page shows ("mode"): both, photos, signature (client signs) or tester
+// (the tester's own signature, no name box). It can also send a label.
+var TOKEN = new URLSearchParams(location.search).get('t') || '';
+var MODE = 'both';
+var LABEL = '';
+var sent = [];
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function toast(msg, isErr) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = isErr ? 'err' : '';
+  t.style.display = 'block';
+  clearTimeout(t._h);
+  t._h = setTimeout(function(){ t.style.display = 'none'; }, 2600);
+}
+
+function fail(msg) {
+  document.getElementById('app').innerHTML =
+    '<div class="center"><div class="icon">⚠️</div>' +
+    '<h2 style="margin-bottom:8px">Link not valid</h2>' +
+    '<div class="hint">' + esc(msg) + '</div></div>';
+}
+
+// ---- Shrink big phone photos before upload -------------------------
+function downscale(file, maxDim, quality) {
+  return new Promise(function (resolve, reject) {
+    var img = new Image();
+    var url = URL.createObjectURL(file);
+    img.onload = function () {
+      var w = img.width, h = img.height;
+      var scale = Math.min(1, maxDim / Math.max(w, h));
+      var c = document.createElement('canvas');
+      c.width = Math.round(w * scale);
+      c.height = Math.round(h * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read that image.')); };
+    img.src = url;
+  });
+}
+
+function upload(kind, dataUrl, note) {
+  var body = new URLSearchParams();
+  body.set('token', TOKEN);
+  body.set('kind', kind);
+  body.set('data', dataUrl);
+  if (note) body.set('note', note);
+  return fetch('api/capture.php?action=upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d || !d.ok) throw new Error((d && d.error) || 'Upload failed.');
+    return d;
+  });
+}
+
+function addThumb(src) {
+  sent.push(src);
+  var box = document.getElementById('thumbs');
+  if (!box) return;
+  var i = document.createElement('img');
+  i.className = 'thumb';
+  i.src = src;
+  box.appendChild(i);
+}
+
+// ---- Signature pad --------------------------------------------------
+// The strokes are kept as points, not just pixels. When the phone resizes
+// the canvas (the address bar hiding changes the height, rotating changes
+// the width) the canvas is cleared by the browser - the old page then sent
+// a blank signature. Now the strokes are redrawn after every resize, and the
+// scale is set fresh each time instead of stacking.
+function initPad() {
+  var c = document.getElementById('pad');
+  if (!c) return;
+  var ctx = c.getContext('2d');
+  var strokes = [];      // [[{x,y}, ...], ...] in CSS pixels
+  var current = null;
+  var lastW = 0, lastH = 0;
+
+  function style() {
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0f172a';
+  }
+  function redraw() {
+    var dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    style();
+    strokes.forEach(function (s) {
+      if (!s.length) return;
+      ctx.beginPath();
+      ctx.moveTo(s[0].x, s[0].y);
+      if (s.length === 1) ctx.lineTo(s[0].x + 0.01, s[0].y);
+      for (var i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+      ctx.stroke();
+    });
+  }
+  function size() {
+    var r = c.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    if (r.width === lastW && r.height === lastH) return;
+    lastW = r.width; lastH = r.height;
+    var dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(r.width * dpr);
+    c.height = Math.round(r.height * dpr);
+    redraw();
+  }
+  size();
+  window.addEventListener('resize', size);
+  window.addEventListener('orientationchange', function () { setTimeout(size, 250); });
+
+  function pos(e) {
+    var r = c.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  c.addEventListener('pointerdown', function (e) {
+    e.preventDefault();
+    if (c.setPointerCapture) { try { c.setPointerCapture(e.pointerId); } catch (x) {} }
+    current = [pos(e)];
+    strokes.push(current);
+    redraw();
+  });
+  c.addEventListener('pointermove', function (e) {
+    if (!current) return;
+    e.preventDefault();
+    var p = pos(e), last = current[current.length - 1];
+    current.push(p);
+    ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+  });
+  function end() { current = null; }
+  c.addEventListener('pointerup', end);
+  c.addEventListener('pointercancel', end);
+
+  function clear() { strokes = []; current = null; redraw(); }
+
+  // Draw the strokes onto white, cropped to the ink with a margin, so the
+  // certificate gets the signature at a sensible size.
+  function exportPng() {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, n = 0;
+    strokes.forEach(function (s) { s.forEach(function (p) {
+      n++; minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+    }); });
+    if (!n) return null;
+    var pad = 12, scale = 2;
+    var w = Math.max(40, maxX - minX + pad * 2), h = Math.max(30, maxY - minY + pad * 2);
+    var out = document.createElement('canvas');
+    out.width = Math.round(w * scale); out.height = Math.round(h * scale);
+    var o = out.getContext('2d');
+    o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height);
+    o.setTransform(scale, 0, 0, scale, (pad - minX) * scale, (pad - minY) * scale);
+    o.lineWidth = 2.2; o.lineCap = 'round'; o.lineJoin = 'round'; o.strokeStyle = '#0f172a';
+    strokes.forEach(function (s) {
+      o.beginPath(); o.moveTo(s[0].x, s[0].y);
+      if (s.length === 1) o.lineTo(s[0].x + 0.01, s[0].y);
+      for (var i = 1; i < s.length; i++) o.lineTo(s[i].x, s[i].y);
+      o.stroke();
+    });
+    return out.toDataURL('image/png');
+  }
+
+  document.getElementById('sigClear').onclick = clear;
+  document.getElementById('sigSend').onclick = function () {
+    var url = exportPng();
+    if (!url) { toast('Please sign first.', true); return; }
+    var btn = this; btn.disabled = true; btn.textContent = 'Sending…';
+    var nameEl = document.getElementById('sigName');
+    upload('signature', url, nameEl ? nameEl.value.trim() : '')
+      .then(function(){ toast(MODE === 'tester' ? 'Signature saved' : 'Signature sent to laptop'); addThumb(url); clear(); })
+      .catch(function(e){ toast(e.message, true); })
+      .finally(function(){ btn.disabled = false; btn.textContent = 'Send signature'; });
+  };
+  // For tests.
+  window.__zsPad = { strokes: function () { return strokes; }, exportPng: exportPng };
+}
+
+// ---- Render ---------------------------------------------------------
+function render() {
+  var photos = MODE === 'both' || MODE === 'photos';
+  var sign = MODE !== 'photos';
+  var tester = MODE === 'tester';
+  if (LABEL) document.querySelector('.sub').textContent = LABEL;
+
+  var html = '';
+  if (photos) html +=
+    '<div class="card">' +
+      '<h2>📷 Photos</h2>' +
+      '<div class="hint">Take a photo of a fault, a damaged cord, or the site. It appears on the laptop within a few seconds. You can pick several from the library at once.</div>' +
+      '<input type="file" id="camIn" accept="image/*" capture="environment">' +
+      '<input type="file" id="libIn" accept="image/*" multiple>' +
+      '<button class="big" id="camBtn">Take photo</button>' +
+      '<button class="big grey" id="libBtn" style="margin-top:8px">Choose from library</button>' +
+    '</div>';
+  if (sign) html +=
+    '<div class="card">' +
+      (tester
+        ? '<h2>✍️ Your signature (tester)</h2><div class="hint">This is the signature printed on your certificates.</div>'
+        : '<h2>✍️ Client signature</h2><div class="hint">Hand the phone to the client and have them sign below.</div>' +
+          '<input id="sigName" placeholder="Name of signatory (optional)" ' +
+            'style="width:100%;margin-top:10px;padding:11px;border-radius:9px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:15px">') +
+      '<div id="padWrap"><canvas id="pad"></canvas></div>' +
+      '<div class="row">' +
+        '<button class="big grey" id="sigClear" style="margin-top:0">Clear</button>' +
+        '<button class="big green" id="sigSend" style="margin-top:0">Send signature</button>' +
+      '</div>' +
+    '</div>';
+  html +=
+    '<div class="card">' +
+      '<h2>Sent this session</h2>' +
+      '<div class="hint">Keep this page open while you work. The link expires after an hour.</div>' +
+      '<div class="thumbs" id="thumbs"></div>' +
+    '</div>';
+  document.getElementById('app').innerHTML = html;
+
+  function handleFiles(input) {
+    var files = Array.prototype.slice.call(input.files || []);
+    if (!files.length) return;
+    var done = 0, failed = 0;
+    toast(files.length > 1 ? 'Uploading ' + files.length + ' photos…' : 'Uploading…');
+    files.reduce(function (p, f) {
+      return p.then(function () {
+        return downscale(f, 1600, 0.82)
+          .then(function (url) { return upload('photo', url).then(function () { done++; addThumb(url); }); })
+          .catch(function (e) { failed++; toast(e.message, true); });
+      });
+    }, Promise.resolve()).then(function () {
+      if (!failed) toast(done > 1 ? done + ' photos sent to laptop' : 'Photo sent to laptop');
+      else if (done) toast(done + ' sent, ' + failed + ' failed', true);
+      input.value = '';
+    });
+  }
+
+  if (photos) {
+    document.getElementById('camBtn').onclick = function(){ document.getElementById('camIn').click(); };
+    document.getElementById('libBtn').onclick = function(){ document.getElementById('libIn').click(); };
+    document.getElementById('camIn').onchange = function(){ handleFiles(this); };
+    document.getElementById('libIn').onchange = function(){ handleFiles(this); };
+  }
+  if (sign) initPad();
+}
+
+// ---- Boot -----------------------------------------------------------
+if (!TOKEN) {
+  fail('No capture code in this link. Scan the QR code shown on the laptop.');
+} else {
+  fetch('api/capture.php?action=session&token=' + encodeURIComponent(TOKEN))
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d || !d.ok) throw new Error((d && d.error) || 'This link is not valid.');
+      var data = d.data || d;
+      MODE = ['both', 'photos', 'signature', 'tester'].indexOf(data.mode) >= 0 ? data.mode : 'both';
+      LABEL = data.label || '';
+      render();
+    })
+    .catch(function (e) { fail(e.message); });
+}
+</script>
+</body>
+</html>

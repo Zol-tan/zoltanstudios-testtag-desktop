@@ -30,7 +30,7 @@ build/
 vendor/      React, React DOM, jsPDF, html2canvas, qrcode (served from the site - no CDNs)
 assets/      manifest.json and the app icons
 dist/        the complete web app (generated) - this is what you upload
-test/        older leftovers (its capture.html is out of date - don't upload it)
+test/        older leftovers
 ```
 
 ## Building
@@ -63,8 +63,7 @@ hand (Run workflow).
 
 - `dist/index.html` is the desktop wrapper's loading screen. Never upload it -
   it would replace the website's home page.
-- `capture.html` (phone photo/signature page) is not in the zip: the live copy
-  on the server is the fixed one and this repo doesn't have it yet.
+- `capture.html` (phone photo/signature page) is in `assets/` and ships with the app.
 - The PHP API is in `server/api/` and is uploaded separately (no `config.php`).
 
 To put `dist/` live without cPanel: **Actions → Deploy Web App** (needs the site
