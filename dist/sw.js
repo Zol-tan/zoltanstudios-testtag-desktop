@@ -10,7 +10,7 @@
  * Bump CACHE_VERSION whenever you upload new app files.
  */
 
-const CACHE_VERSION = "zs-testtag-v4.2.1";
+const CACHE_VERSION = "zs-testtag-v4.3.0";
 const SHELL_CACHE = CACHE_VERSION + "-shell";
 
 const SHELL_ASSETS = [
@@ -30,6 +30,8 @@ const SHELL_ASSETS = [
   // Loaded on demand when a PDF is made; pre-cached so PDFs work offline.
   "jspdf.umd.min.js",
   "html2canvas.min.js",
+  // Loaded when the tag scanner's camera opens (iPhones have no built-in reader).
+  "jsQR.min.js",
 ];
 
 // ---------------------------------------------------------------- install

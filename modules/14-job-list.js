@@ -35,6 +35,8 @@ function JobListView({
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  const [showFailed, setShowFailed] = useState(false);
+  const failedCount = useMemo(() => failedItemGroups(jobs).reduce((s, g) => s + g.items.length, 0), [jobs]);
   const closeReminders = () => {
     setShowReminders(false);
     try { if (window.location.hash === '#reminders') history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
@@ -233,7 +235,12 @@ function JobListView({
     onChange: e => setQuery(e.target.value),
     placeholder: "Search by client, company, or site address...",
     className: `${inputCls} pl-9`
-  })), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
+  })), /*#__PURE__*/React.createElement(CalibrationBanner, null), showFailed && /*#__PURE__*/React.createElement(FailedItemsPanel, {
+    jobs: jobs,
+    onClose: function () {
+      setShowFailed(false);
+    }
+  }), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
     onClose: closeReminders
   }), (function () {
   return /*#__PURE__*/React.createElement("div", {
@@ -256,7 +263,15 @@ function JobListView({
       setShowReminders(!showReminders);
     },
     className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showReminders ? 'bg-blue-600 text-white border-blue-600' : 'border-blue-300 text-blue-700 hover:bg-blue-50')
-  }, "\u2709 Reminders"), dueCounts.overdue > 0 && /*#__PURE__*/React.createElement("span", {
+  }, "\u2709 Reminders"), failedCount > 0 && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: function () {
+      setShowFailed(!showFailed);
+    },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showFailed ? 'bg-red-600 text-white border-red-600' : 'border-red-300 text-red-700 hover:bg-red-50')
+  }, "\u26a0 Failed items (", failedCount, ")"), /*#__PURE__*/React.createElement(SyncStatusChip, {
+    jobs: jobs
+  }), dueCounts.overdue > 0 && /*#__PURE__*/React.createElement("span", {
     className: "text-xs font-semibold px-3 py-1.5 rounded-full bg-red-100 text-red-700"
   }, dueCounts.overdue, " overdue"), dueCounts.upcoming > 0 && retestFilter === 'all' && /*#__PURE__*/React.createElement("span", {
     className: "text-xs text-slate-400"

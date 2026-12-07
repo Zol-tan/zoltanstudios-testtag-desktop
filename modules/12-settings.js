@@ -214,6 +214,7 @@ const TT_PRICES = {
   callOut: 30.00,
   standard: 5.00,
   power_tool: 8.00,
+  three_phase: 12.00,   // "3-phase equipment up to 32A" on test-and-tag.html
   rcd: 10.00,
   microwave: 12.00
 };
@@ -223,8 +224,11 @@ const ITEM_TYPES = [{
   value: "standard",
   label: "Standard appliance (Class I/II, office, leads)"
 }, {
+  value: "three_phase",
+  label: "3-phase equipment (up to 32 A)"
+}, {
   value: "power_tool",
-  label: "Power tool / heavy equipment (Class I, 3-phase)"
+  label: "Power tool / heavy equipment (Class I)"
 }, {
   value: "rcd",
   label: "RCD / safety switch test"

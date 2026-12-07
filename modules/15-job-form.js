@@ -5,6 +5,7 @@
 
 function JobFormView({
   job: initialJob,
+  allJobs,
   onCancel,
   onSave,
   onViewReport,
@@ -72,6 +73,33 @@ function JobFormView({
   }, []);
   // Set after an add so the new card can be scrolled into view.
   const [scrollToItemId, setScrollToItemId] = useState(null);
+  // Items made elsewhere (tag finder, add several, copy) go on the end.
+  const [showScan, setShowScan] = useState(false);
+  const [addCount, setAddCount] = useState(1);
+  const appendItems = useCallback(list => {
+    if (!list || !list.length) return;
+    setDirty(true);
+    setJob(j => ({ ...j, items: [...j.items, ...list] }));
+    setScrollToItemId(list[0].id);
+  }, []);
+  const addSeveral = useCallback(n => {
+    const count = Math.max(1, Math.min(100, Number(n) || 1));
+    setDirty(true);
+    setJob(j => {
+      const list = itemsFromTemplate(j, null, count);
+      setTimeout(() => setScrollToItemId(list[0].id), 0);
+      return { ...j, items: [...j.items, ...list] };
+    });
+  }, []);
+  const copyItem = useCallback((item, n) => {
+    const count = Math.max(1, Math.min(100, Number(n) || 1));
+    setDirty(true);
+    setJob(j => {
+      const list = itemsFromTemplate(j, item, count);
+      setTimeout(() => setScrollToItemId(list[0].id), 0);
+      return { ...j, items: [...j.items, ...list] };
+    });
+  }, []);
   const addItem = useCallback(() => {
     setDirty(true);
     const base = blankItem();
@@ -527,7 +555,8 @@ function JobFormView({
     jobCtx: jobCtx,
     onUpdate: updateItem,
     onRemove: removeItem,
-    onPick: setPickerItemId
+    onPick: setPickerItemId,
+    onCopy: copyItem
   }))), itemFilter.ids && job.items.every(it => !itemVisible(itemFilter, it)) && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 text-center py-6"
   }, "Nothing here. ", /*#__PURE__*/React.createElement("button", {
@@ -540,7 +569,30 @@ function JobFormView({
     className: "mt-4 w-full sm:w-auto h-12 px-5 inline-flex items-center justify-center gap-1.5 border-2 border-dashed border-blue-300 text-blue-700 hover:bg-blue-50 font-semibold text-sm rounded-xl"
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 18
-  }), " Add item"), /*#__PURE__*/React.createElement("p", {
+  }), " Add item"), /*#__PURE__*/React.createElement("div", {
+    className: "mt-3 flex flex-wrap items-center gap-2"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => setShowScan(true),
+    className: "h-11 px-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold text-sm"
+  }, "\ud83d\udcf7 Find / scan a tag"), /*#__PURE__*/React.createElement("div", {
+    className: "inline-flex items-center gap-1.5 h-11 pl-3 pr-1 rounded-xl border border-slate-300"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-sm text-slate-600"
+  }, "Add"), /*#__PURE__*/React.createElement("input", {
+    type: "number",
+    inputMode: "numeric",
+    min: 1,
+    max: 100,
+    "aria-label": "How many items to add",
+    value: addCount,
+    onChange: ev => setAddCount(ev.target.value),
+    className: "w-14 h-9 px-2 rounded-lg border border-slate-300 text-sm text-center"
+  }), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => { addSeveral(addCount); setAddCount(1); },
+    className: "h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm"
+  }, "items"))), /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400 mt-4 border-t border-slate-100 pt-3"
   }, "Pass/fail suggestions use general thresholds (earth continuity ≤ 1Ω, insulation resistance ≥ 1MΩ, leakage current ≤ 5mA) as a starting point only. Always apply your own professional judgement and the current AS/NZS 3760 requirements — use \"Override\" for any item where your assessment differs.")), /*#__PURE__*/React.createElement(FixedRcdPanel, {
     job: job,
@@ -557,7 +609,8 @@ function JobFormView({
       standard: 0,
       power_tool: 0,
       rcd: 0,
-      microwave: 0
+      microwave: 0,
+      three_phase: 0
     };
     job.items.forEach(i => {
       counts[i.itemType || "standard"] = (counts[i.itemType || "standard"] || 0) + 1;
@@ -571,7 +624,7 @@ function JobFormView({
     const volumeRate = PRICES.standard;
     const partsTotal = partsTotalFor(job.items, partsCat);
     const partsCount = job.items.filter(i => { const p = partById(partsCat, i.partId); return p && !p.consumable; }).length;
-    const itemTotal = chargeableStd * volumeRate + counts.power_tool * PRICES.power_tool + counts.rcd * PRICES.rcd + counts.microwave * PRICES.microwave;
+    const itemTotal = chargeableStd * volumeRate + counts.power_tool * PRICES.power_tool + counts.three_phase * PRICES.three_phase + counts.rcd * PRICES.rcd + counts.microwave * PRICES.microwave;
     const fixedRcdCount = fixedRcdSummary(job).tested;
     const fixedRcdTotal = fixedRcdTotalPrice(job);
     const lightsCount = lightsSummary(job).pass + lightsSummary(job).fail;
@@ -585,7 +638,7 @@ function JobFormView({
       className: "font-semibold text-slate-700"
     }, "Estimated invoice"), /*#__PURE__*/React.createElement("div", {
       className: "flex gap-4 flex-wrap text-slate-600 text-xs"
-    }, /*#__PURE__*/React.createElement("span", null, "Call-out: ", /*#__PURE__*/React.createElement("strong", null, "$" + callOut.toFixed(2))), chargeableStd > 0 && /*#__PURE__*/React.createElement("span", null, "Standard ×", chargeableStd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (chargeableStd * volumeRate).toFixed(2))), partsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Parts ×", partsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", partsTotal.toFixed(2))), counts.power_tool > 0 && /*#__PURE__*/React.createElement("span", null, "Power tools ×", counts.power_tool, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.power_tool * PRICES.power_tool).toFixed(2))), counts.rcd > 0 && /*#__PURE__*/React.createElement("span", null, "RCD ×", counts.rcd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.rcd * PRICES.rcd).toFixed(2))), fixedRcdCount > 0 && /*#__PURE__*/React.createElement("span", null, "Fixed RCDs ×", fixedRcdCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", fixedRcdTotal.toFixed(2))), lightsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Emergency lights ×", lightsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", lightsTotal.toFixed(2))), counts.microwave > 0 && /*#__PURE__*/React.createElement("span", null, "Microwave ×", counts.microwave, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.microwave * PRICES.microwave).toFixed(2))), /*#__PURE__*/React.createElement("span", {
+    }, /*#__PURE__*/React.createElement("span", null, "Call-out: ", /*#__PURE__*/React.createElement("strong", null, "$" + callOut.toFixed(2))), chargeableStd > 0 && /*#__PURE__*/React.createElement("span", null, "Standard ×", chargeableStd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (chargeableStd * volumeRate).toFixed(2))), partsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Parts ×", partsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", partsTotal.toFixed(2))), counts.power_tool > 0 && /*#__PURE__*/React.createElement("span", null, "Power tools ×", counts.power_tool, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.power_tool * PRICES.power_tool).toFixed(2))), counts.three_phase > 0 && /*#__PURE__*/React.createElement("span", null, "3-phase ×", counts.three_phase, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.three_phase * PRICES.three_phase).toFixed(2))), counts.rcd > 0 && /*#__PURE__*/React.createElement("span", null, "RCD ×", counts.rcd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.rcd * PRICES.rcd).toFixed(2))), fixedRcdCount > 0 && /*#__PURE__*/React.createElement("span", null, "Fixed RCDs ×", fixedRcdCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", fixedRcdTotal.toFixed(2))), lightsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Emergency lights ×", lightsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", lightsTotal.toFixed(2))), counts.microwave > 0 && /*#__PURE__*/React.createElement("span", null, "Microwave ×", counts.microwave, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.microwave * PRICES.microwave).toFixed(2))), /*#__PURE__*/React.createElement("span", {
       className: "font-bold text-blue-700"
     }, "Total: $", estimatedTotal.toFixed(2)))), totalItems >= 100 && /*#__PURE__*/React.createElement("p", {
       className: "text-xs text-amber-600 mt-1"
@@ -631,10 +684,16 @@ function JobFormView({
     className: "inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg transition-colors shadow-sm"
   }, /*#__PURE__*/React.createElement(FileText, {
     size: 16
-  }), " Save & View Certificate"))), /*#__PURE__*/React.createElement(JobFormPhoneBar, {
+  }), " Save & View Certificate"))), showScan && /*#__PURE__*/React.createElement(TagScanModal, {
+    jobs: allJobs || [],
+    job: job,
+    onAdd: appendItems,
+    onClose: () => setShowScan(false)
+  }), /*#__PURE__*/React.createElement(JobFormPhoneBar, {
     saving: saving,
     dirty: dirty,
     onAdd: addItem,
+    onScan: () => setShowScan(true),
     onSave: () => handleSave(false),
     onReport: () => handleSave(true),
     showAdd: true
@@ -643,12 +702,16 @@ function JobFormView({
 
 // Phones only: the save buttons live at the very bottom of a long form, so
 // keep Add item / Save / Certificate within thumb reach the whole time.
-function JobFormPhoneBar({ saving, dirty, onAdd, onSave, onReport, showAdd }) {
+function JobFormPhoneBar({ saving, dirty, onAdd, onScan, onSave, onReport, showAdd }) {
   const e = React.createElement;
   return e("div", {
     className: "md:hidden print:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 px-3 pt-2 flex gap-2",
     style: { paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))" }
   },
+    onScan && e("button", {
+      type: "button", onClick: onScan, "aria-label": "Find or scan a tag",
+      className: "h-12 w-12 shrink-0 inline-flex items-center justify-center rounded-xl border-2 border-slate-300 text-lg"
+    }, "\ud83d\udcf7"),
     showAdd && e("button", {
       type: "button", onClick: onAdd,
       className: "h-12 px-4 inline-flex items-center justify-center gap-1 rounded-xl border-2 border-blue-600 text-blue-700 font-semibold text-sm"

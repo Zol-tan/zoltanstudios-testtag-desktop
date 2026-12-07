@@ -5,7 +5,7 @@ set -e
 R=$(cd "$(dirname "$0")/../.." && pwd); H=$R/business-suite/tests/sync-harness; W=/tmp/remt; PORT=8792
 [ -f $W/php.pid ] && kill $(cat $W/php.pid) 2>/dev/null || true
 rm -rf $W && mkdir -p $W/www $W/sessions
-cp -r $R/server/api $W/www/api; cp $R/dist/* $W/www/; rm -f $W/www/api/mcp.php
+cp -r $R/server/api $W/www/api; cp $R/dist/* $W/www/; cp $R/site/*.html $W/www/ 2>/dev/null || true; rm -f $W/www/api/mcp.php
 cat > $W/www/api/config.php <<CFG
 <?php
 define('DB_HOST','x'); define('DB_NAME','x'); define('DB_USER','x'); define('DB_PASS','x');

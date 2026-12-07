@@ -113,6 +113,7 @@ public sealed class PricingModule : ModuleBase
             ("100–199 items (replaces standard rate)", Money(r.PerItem100)),
             ("200+ items", Money(r.PerItem200)),
             ("Power tool / heavy equipment", Money(r.PerItemPowerTool)),
+            ("3-phase equipment (up to 32 A)", Money(r.PerItemThreePhase)),
             ("RCD / safety switch test", Money(r.PerItemRcd)),
             ("Microwave leakage test", Money(r.PerItemMicrowave)),
             ("Quarterly / annual contract", r.ContractQuarterlyPercent + r.ContractAnnualPercent > 0 ? $"{r.ContractQuarterlyPercent:0}% / {r.ContractAnnualPercent:0}% off" : "Negotiable"),
@@ -191,6 +192,7 @@ public sealed class PricingModule : ModuleBase
             ? $"  Standard items: {Money(r.PerItemStandard)} each (100+ items negotiable)"
             : $"  Each additional standard item: {Money(r.PerItemStandard)} ({Money(r.PerItem100)} at 100+ items, {Money(r.PerItem200)} at 200+)");
         sb.AppendLine($"  Power tools / heavy equipment: {Money(r.PerItemPowerTool)} each");
+        sb.AppendLine($"  3-phase equipment (up to 32 A): {Money(r.PerItemThreePhase)} each");
         sb.AppendLine($"  RCD / safety switch test: {Money(r.PerItemRcd)} each");
         sb.AppendLine($"  Microwave leakage test: {Money(r.PerItemMicrowave)} each");
         sb.AppendLine(r.ContractQuarterlyPercent + r.ContractAnnualPercent > 0 ? $"  Quarterly / annual contracts: {r.ContractQuarterlyPercent:0}% / {r.ContractAnnualPercent:0}% off" : "  Quarterly / annual contracts: negotiable");

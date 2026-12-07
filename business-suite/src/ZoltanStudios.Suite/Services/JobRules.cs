@@ -95,6 +95,7 @@ public static class JobRules
         var items = job.Items;
         var std = items.Count(i => i.ItemType is "standard" or "");
         var tools = items.Count(i => i.ItemType == "power_tool");
+        var threePhase = items.Count(i => i.ItemType == "three_phase");
         var rcd = items.Count(i => i.ItemType == "rcd");
         var micro = items.Count(i => i.ItemType == "microwave");
         var total = items.Count;
@@ -109,6 +110,7 @@ public static class JobRules
                 ? $"Additional items tested (volume rate, {total} items total)"
                 : rates.CallOutIncludes > 0 ? "Additional items tested" : "Items tested", chargeable, rate));
         if (tools > 0) lines.Add(new InvoiceLines.Line("Power tools / heavy equipment", tools, rates.PerItemPowerTool));
+        if (threePhase > 0) lines.Add(new InvoiceLines.Line("3-phase equipment (up to 32 A)", threePhase, rates.PerItemThreePhase));
         if (rcd > 0) lines.Add(new InvoiceLines.Line("RCD / safety switch testing", rcd, rates.PerItemRcd));
         if (micro > 0) lines.Add(new InvoiceLines.Line("Microwave leakage testing", micro, rates.PerItemMicrowave));
 

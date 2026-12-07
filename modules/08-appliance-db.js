@@ -277,7 +277,7 @@ const APPLIANCE_DB = [{
 }, {
   category: "Three-Phase (up to 32 A)",
   icon: "🔺",
-  defaultType: "power_tool",
+  defaultType: "three_phase",
   items: [{
     label: "3-Phase Extension Lead (4-pin, 3P+E)",
     class: "I"
@@ -872,6 +872,7 @@ function AppliancePickerModal({
     standard: "Standard ($" + TT_PRICES.standard.toFixed(2) + ")",
     power_tool: "Power Tool / Heavy ($" + TT_PRICES.power_tool.toFixed(2) + ")",
     rcd: "RCD ($" + TT_PRICES.rcd.toFixed(2) + ")",
+    three_phase: "3-Phase ($" + TT_PRICES.three_phase.toFixed(2) + ")",
     microwave: "Microwave ($" + TT_PRICES.microwave.toFixed(2) + ")"
   };
   return /*#__PURE__*/React.createElement("div", {

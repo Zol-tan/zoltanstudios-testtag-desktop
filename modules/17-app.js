@@ -176,6 +176,7 @@ function TestTagRecordsApp() {
   };
   const deleteJob = useCallback(async id => {
     const job = jobs.find(j => j.id === id);
+    clearUnsynced(id);
     const updated = jobs.filter(j => j.id !== id);
     setJobs(updated);
 
@@ -236,6 +237,9 @@ function TestTagRecordsApp() {
       return updated;
     });
 
+    // Not on the server until a push succeeds (the job list shows the backlog).
+    if (serverConfigured(loadServerConfig())) markUnsynced(jobToPersist.id);
+
     // Hosted on the website: the server IS the storage, so every save goes
     // straight up. Offline (file://) copies stay local until pushed.
     if (IS_HOSTED) {
@@ -245,7 +249,7 @@ function TestTagRecordsApp() {
         setFolderMessage("Saved to server" + (saved && saved.certNumber ? " (" + saved.certNumber + ")" : ""));
         setTimeout(() => setFolderMessage(""), 4000);
       } catch (e) {
-        setError("Saved on this device, but the server save failed: " + (e && e.message ? e.message : "unknown error") + (String(e && e.message).indexOf("sign in") >= 0 ? "" : " It will retry next time you save."));
+        setError("Saved on this device, but the server save failed: " + (e && e.message ? e.message : "unknown error") + (String(e && e.message).indexOf("sign in") >= 0 ? "" : " It\u2019ll upload by itself when the signal\u2019s back (see the job list)."));
       }
     }
   }, [folderHandle, folderStatus]);
@@ -325,6 +329,7 @@ function TestTagRecordsApp() {
     onBack: () => setView("list")
   }), view === "form" && activeJob && /*#__PURE__*/React.createElement(JobFormView, {
     job: activeJob,
+    allJobs: jobs,
     onCancel: () => setView("list"),
     onSave: saveJob,
     folderStatus: folderStatus,

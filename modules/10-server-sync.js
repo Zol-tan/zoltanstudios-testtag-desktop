@@ -216,6 +216,7 @@ async function pushJobToServer(job, cfg) {
       });
       const d2 = await res2.json();
       if (!res2.ok || !d2.ok) throw new Error(d2 && d2.error ? d2.error : "Save failed.");
+      clearUnsynced(job.id);
       return d2.data;
     } catch (sessionErr) {
       // No usable session. If a token is configured, use it; otherwise
@@ -244,6 +245,7 @@ async function pushJobToServer(job, cfg) {
   if (!res.ok || !data.ok) {
     throw new Error(data && data.error ? data.error : "Push failed (HTTP " + res.status + ").");
   }
+  clearUnsynced(job.id);
   return data.data;
 }
 

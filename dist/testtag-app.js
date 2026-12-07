@@ -1484,7 +1484,7 @@ const APPLIANCE_DB = [{
 }, {
   category: "Three-Phase (up to 32 A)",
   icon: "🔺",
-  defaultType: "power_tool",
+  defaultType: "three_phase",
   items: [{
     label: "3-Phase Extension Lead (4-pin, 3P+E)",
     class: "I"
@@ -2079,6 +2079,7 @@ function AppliancePickerModal({
     standard: "Standard ($" + TT_PRICES.standard.toFixed(2) + ")",
     power_tool: "Power Tool / Heavy ($" + TT_PRICES.power_tool.toFixed(2) + ")",
     rcd: "RCD ($" + TT_PRICES.rcd.toFixed(2) + ")",
+    three_phase: "3-Phase ($" + TT_PRICES.three_phase.toFixed(2) + ")",
     microwave: "Microwave ($" + TT_PRICES.microwave.toFixed(2) + ")"
   };
   return /*#__PURE__*/React.createElement("div", {
@@ -2385,6 +2386,7 @@ async function pushJobToServer(job, cfg) {
       });
       const d2 = await res2.json();
       if (!res2.ok || !d2.ok) throw new Error(d2 && d2.error ? d2.error : "Save failed.");
+      clearUnsynced(job.id);
       return d2.data;
     } catch (sessionErr) {
       // No usable session. If a token is configured, use it; otherwise
@@ -2413,6 +2415,7 @@ async function pushJobToServer(job, cfg) {
   if (!res.ok || !data.ok) {
     throw new Error(data && data.error ? data.error : "Push failed (HTTP " + res.status + ").");
   }
+  clearUnsynced(job.id);
   return data.data;
 }
 
@@ -3145,6 +3148,7 @@ const TT_PRICES = {
   callOut: 30.00,
   standard: 5.00,
   power_tool: 8.00,
+  three_phase: 12.00,   // "3-phase equipment up to 32A" on test-and-tag.html
   rcd: 10.00,
   microwave: 12.00
 };
@@ -3154,8 +3158,11 @@ const ITEM_TYPES = [{
   value: "standard",
   label: "Standard appliance (Class I/II, office, leads)"
 }, {
+  value: "three_phase",
+  label: "3-phase equipment (up to 32 A)"
+}, {
   value: "power_tool",
-  label: "Power tool / heavy equipment (Class I, 3-phase)"
+  label: "Power tool / heavy equipment (Class I)"
 }, {
   value: "rcd",
   label: "RCD / safety switch test"
@@ -4327,6 +4334,8 @@ function JobListView({
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  const [showFailed, setShowFailed] = useState(false);
+  const failedCount = useMemo(() => failedItemGroups(jobs).reduce((s, g) => s + g.items.length, 0), [jobs]);
   const closeReminders = () => {
     setShowReminders(false);
     try { if (window.location.hash === '#reminders') history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
@@ -4525,7 +4534,12 @@ function JobListView({
     onChange: e => setQuery(e.target.value),
     placeholder: "Search by client, company, or site address...",
     className: `${inputCls} pl-9`
-  })), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
+  })), /*#__PURE__*/React.createElement(CalibrationBanner, null), showFailed && /*#__PURE__*/React.createElement(FailedItemsPanel, {
+    jobs: jobs,
+    onClose: function () {
+      setShowFailed(false);
+    }
+  }), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
     onClose: closeReminders
   }), (function () {
   return /*#__PURE__*/React.createElement("div", {
@@ -4548,7 +4562,15 @@ function JobListView({
       setShowReminders(!showReminders);
     },
     className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showReminders ? 'bg-blue-600 text-white border-blue-600' : 'border-blue-300 text-blue-700 hover:bg-blue-50')
-  }, "\u2709 Reminders"), dueCounts.overdue > 0 && /*#__PURE__*/React.createElement("span", {
+  }, "\u2709 Reminders"), failedCount > 0 && /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: function () {
+      setShowFailed(!showFailed);
+    },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showFailed ? 'bg-red-600 text-white border-red-600' : 'border-red-300 text-red-700 hover:bg-red-50')
+  }, "\u26a0 Failed items (", failedCount, ")"), /*#__PURE__*/React.createElement(SyncStatusChip, {
+    jobs: jobs
+  }), dueCounts.overdue > 0 && /*#__PURE__*/React.createElement("span", {
     className: "text-xs font-semibold px-3 py-1.5 rounded-full bg-red-100 text-red-700"
   }, dueCounts.overdue, " overdue"), dueCounts.upcoming > 0 && retestFilter === 'all' && /*#__PURE__*/React.createElement("span", {
     className: "text-xs text-slate-400"
@@ -6593,7 +6615,7 @@ function itemHasData(item) {
     (item.visualChecks && Object.keys(item.visualChecks).some(k => item.visualChecks[k])));
 }
 
-const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick }) {
+const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick, onCopy }) {
   const e = React.createElement;
   const set = patch => onUpdate(item.id, patch);
   const unused = isUnusedItem(item);
@@ -6794,7 +6816,14 @@ const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx,
         e(ItemFieldLabel, { htmlFor: fid("leak") }, "Leakage (mA)"),
         e("input", { id: fid("leak"), className: inputCls + " h-10 py-1", inputMode: "decimal", value: item.leakageCurrent, onChange: ev => set({ leakageCurrent: ev.target.value }) })),
       e(PartFittedSelect, { item: item, parts: parts, inputCls: inputCls + " h-10", onChange: partId => set({ partId: partId }) }),
-      e("div", { className: "col-span-2 lg:col-span-6 flex justify-end" },
+      e("div", { className: "col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2" },
+        onCopy ? e("div", { className: "inline-flex items-center gap-1.5" },
+          e("span", { className: "text-sm text-slate-600" }, "Copy \u00d7"),
+          e("input", { type: "number", inputMode: "numeric", min: 1, max: 100, defaultValue: 1, "aria-label": "Copies", id: fid("copyn"),
+            className: inputCls + " h-10 w-16 text-center" }),
+          e("button", { type: "button",
+            onClick: () => { const el = document.getElementById(fid("copyn")); onCopy(item, el ? el.value : 1); },
+            className: "h-10 px-3 rounded-lg border border-blue-300 text-blue-700 text-sm font-semibold hover:bg-blue-50" }, "Copy")) : e("span"),
         e("button", {
           type: "button",
           onClick: () => {
@@ -6935,6 +6964,7 @@ function RemindersPanel({ onClose }) {
   const [sending, setSending] = useState(false);
   const [results, setResults] = useState(null);
   const [range, setRange] = useState(30);          // days ahead to list
+  const [tab, setTab] = useState('retest');        // 'retest' | 'reviews'
   const [typed, setTyped] = useState({});          // jobId -> email typed for customers with none on file
 
   const load = async (days) => {
@@ -6998,14 +7028,30 @@ function RemindersPanel({ onClose }) {
 
   const chip = (cls, text) => e('span', { className: 'inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ' + cls }, text);
 
+  const tabs = e('div', { className: 'flex gap-1 mt-3 bg-slate-100 rounded-xl p-1' },
+    [['retest', 'Retest reminders'], ['reviews', 'Review requests']].map(([k, label]) => e('button', {
+      key: k, type: 'button', 'aria-pressed': tab === k, onClick: () => setTab(k),
+      className: 'flex-1 h-10 rounded-lg text-sm font-semibold ' + (tab === k ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500')
+    }, label)));
+
+  if (tab === 'reviews') {
+    return e('div', { className: 'bg-white border-2 border-blue-200 rounded-xl p-4 md:p-5 mb-5' },
+      e('div', { className: 'flex items-start justify-between gap-3 mb-1' },
+        e('h2', { className: 'text-lg font-bold text-slate-800' }, 'Reminders'),
+        e('button', { type: 'button', onClick: onClose, className: 'shrink-0 h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:bg-slate-100' }, 'Close')),
+      tabs,
+      e(ReviewRequests, { cfg: cfg }));
+  }
+
   return e('div', { className: 'bg-white border-2 border-blue-200 rounded-xl p-4 md:p-5 mb-5' },
     e('div', { className: 'flex items-start justify-between gap-3 mb-1' },
       e('div', null,
-        e('h2', { className: 'text-lg font-bold text-slate-800' }, 'Retest reminders'),
+        e('h2', { className: 'text-lg font-bold text-slate-800' }, 'Reminders'),
         e('p', { className: 'text-xs text-slate-500 mt-0.5' },
           'Each client + site\u2019s latest job. You can send to anyone with an email, whenever you like; the ones due within ',
           (data && data.daysBefore) || 7, ' days that haven\u2019t had a reminder are ticked for you.')),
       e('button', { type: 'button', onClick: onClose, className: 'shrink-0 h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:bg-slate-100' }, 'Close')),
+    tabs,
 
     e('div', { className: 'flex flex-wrap gap-2 mt-3' },
       [[30, 'Next 30 days'], [90, 'Next 90 days'], [365, 'Next 12 months']].map(([d, label]) => e('button', {
@@ -7046,7 +7092,7 @@ function RemindersPanel({ onClose }) {
             r.siteAddress && e('div', { className: 'text-xs text-slate-600 mt-0.5' }, r.siteAddress),
             e('div', { className: 'text-xs text-slate-500 mt-0.5' },
               'Due ' + formatDisplayDate(r.nextTestDate) + ' · last tested ' + formatDisplayDate(r.testDate)
-              + (r.itemCount ? ' · ' + r.itemCount + ' items' : '') + (r.certNumber ? ' · ' + r.certNumber : '')),
+              + (r.itemCount ? ' \u00b7 ' + r.itemCount + ' items' : '') + (r.estimate > 0 ? ' \u00b7 about $' + Number(r.estimate).toFixed(2) : '') + (r.certNumber ? ' \u00b7 ' + r.certNumber : '')),
             e('div', { className: 'flex flex-wrap items-center gap-1.5 mt-1.5' },
               r.email ? e('span', { className: 'text-xs text-slate-600 break-all' }, r.email)
                       : chip('bg-amber-100 text-amber-800', 'No email on file' + (r.phone ? ' \u2013 phone ' + r.phone : '')),
@@ -7057,6 +7103,7 @@ function RemindersPanel({ onClose }) {
               }, 'Resubscribe'),
               r.remindedAt && chip('bg-emerald-100 text-emerald-700', 'Reminded ' + reminderLocalDate(r.remindedAt)),
               r.failedAt && !r.remindedAt && chip('bg-red-100 text-red-700', 'Last send failed'),
+              r.bookedAt && chip('bg-blue-100 text-blue-700', 'Booking requested ' + reminderLocalDate(r.bookedAt)),
               can && e('button', {
                 type: 'button',
                 onClick: ev => { ev.preventDefault(); showPreview(r); },
@@ -7097,6 +7144,639 @@ function RemindersPanel({ onClose }) {
         e('button', { type: 'button', onClick: () => setPreview(null), className: 'h-12 font-semibold text-sm text-slate-700 border-t border-slate-200' }, 'Close preview'))));
 }
 
+// ---------------------------------------------------------------------------
+// Review requests: jobs from the last 60 days (a day or more ago), one per
+// customer email, not asked in the last year. Ben ticks and sends.
+// ---------------------------------------------------------------------------
+function ReviewRequests({ cfg }) {
+  const e = React.createElement;
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [picked, setPicked] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+
+  const load = async () => {
+    setError('');
+    try {
+      const d = await remindersCall(cfg, 'reviews');
+      setRows(d.rows || []);
+      const p = {};
+      (d.rows || []).forEach(r => { if (r.email && !r.optedOut && !r.askedAt) p[r.jobId] = true; });
+      setPicked(p);
+    } catch (err) { setError(err.message || String(err)); setRows([]); }
+  };
+  React.useEffect(() => { load(); }, []);
+
+  const send = async (only) => {
+    const ids = only ? [only.jobId] : Object.keys(picked).filter(k => picked[k]);
+    if (!ids.length) return;
+    if (!window.confirm('Ask ' + (only ? (only.clientCompany || only.clientName) : ids.length + (ids.length === 1 ? ' customer' : ' customers')) + ' for a Google review?')) return;
+    setBusy(true); setResult('');
+    try {
+      const d = await remindersCall(cfg, 'review_send', { body: { jobIds: ids } });
+      const res = d.results || [];
+      const sent = res.filter(r => r.status === 'sent').length;
+      setResult(sent + ' sent' + (res.length > sent ? ', ' + (res.length - sent) + ' not sent: ' + res.filter(r => r.status !== 'sent').map(r => (r.clientName || '') + ' (' + (r.reason || r.status) + ')').join(', ') : ''));
+      await load();
+    } catch (err) { setError(err.message || String(err)); }
+    setBusy(false);
+  };
+
+  if (rows === null) return e('div', { className: 'py-6 text-center text-sm text-slate-400' }, 'Loading\u2026');
+  const ids = Object.keys(picked).filter(k => picked[k]);
+  return e('div', null,
+    e('p', { className: 'text-xs text-slate-500 mt-3' }, 'Customers from the last 60 days. The email thanks them and links to your Google review page.'),
+    error && e('div', { className: 'my-3 text-sm bg-red-50 border border-red-200 text-red-700 rounded-lg p-3' }, error),
+    result && e('div', { className: 'my-3 text-sm bg-slate-50 border border-slate-200 rounded-lg p-3' }, result),
+    rows.length === 0 && !error && e('div', { className: 'py-6 text-center text-sm text-slate-500' }, 'No recent jobs to ask about.'),
+    e('div', { className: 'flex flex-col gap-2 mt-3' }, rows.map(r => {
+      const can = !!r.email && !r.optedOut;
+      return e('label', { key: r.jobId, className: 'flex items-start gap-3 rounded-xl border p-3 ' + (picked[r.jobId] && can ? 'border-blue-400 bg-blue-50/50' : 'border-slate-200') },
+        e('input', { type: 'checkbox', className: 'w-5 h-5 mt-0.5 shrink-0', disabled: !can, checked: !!picked[r.jobId] && can,
+          onChange: ev => setPicked(Object.assign({}, picked, { [r.jobId]: ev.target.checked })) }),
+        e('div', { className: 'flex-1 min-w-0' },
+          e('div', { className: 'font-semibold text-slate-800' }, r.clientCompany || r.clientName || 'No name'),
+          e('div', { className: 'text-xs text-slate-500' }, 'Tested ' + formatDisplayDate(r.testDate) + (r.siteAddress ? ' \u00b7 ' + r.siteAddress : '')),
+          e('div', { className: 'flex flex-wrap items-center gap-1.5 mt-1.5' },
+            e('span', { className: 'text-xs text-slate-600 break-all' }, r.email || 'No email on file'),
+            r.askedAt && e('span', { className: 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700' }, 'Asked ' + reminderLocalDate(r.askedAt)),
+            r.optedOut && e('span', { className: 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600' }, 'Unsubscribed'),
+            can && e('button', { type: 'button', disabled: busy, onClick: ev => { ev.preventDefault(); send(r); },
+              className: 'ml-auto h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-40' }, r.askedAt ? 'Ask again' : 'Ask now'))));
+    })),
+    rows.length > 0 && e('div', { className: 'sticky bottom-0 z-10 mt-4 -mx-4 md:-mx-5 -mb-4 md:-mb-5 px-4 md:px-5 py-3 bg-white border-t border-slate-200 rounded-b-xl', style: { paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' } },
+      e('button', { type: 'button', onClick: () => send(null), disabled: busy || !ids.length,
+        className: 'h-12 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm disabled:opacity-40' },
+        busy ? 'Sending\u2026' : ids.length ? 'Ask ' + ids.length + (ids.length === 1 ? ' customer' : ' customers') : 'Tick customers to ask')));
+}
+
+// ======================================================================
+// 25-sync-cal.js
+// Upload status (jobs not on the server yet), tester calibration banner,
+// and adding several identical items at once
+// ======================================================================
+
+// ---------------------------------------------------------------------------
+// Upload status
+// ---------------------------------------------------------------------------
+// A save that couldn't reach the server used to say "it will retry next time
+// you save" - and nothing else. Every save now marks the job as not uploaded
+// until pushJobToServer succeeds, the job list shows how many are waiting,
+// and they go up by themselves when the app opens or the signal comes back.
+
+const UNSYNCED_KEY = "zoltanstudios-unsynced-v1";
+
+function unsyncedMap() {
+  try { return JSON.parse(window.localStorage.getItem(UNSYNCED_KEY) || "{}") || {}; } catch (e) { return {}; }
+}
+function saveUnsyncedMap(m) {
+  try { window.localStorage.setItem(UNSYNCED_KEY, JSON.stringify(m)); } catch (e) {}
+  try { window.dispatchEvent(new Event("zs-sync-changed")); } catch (e) {}
+}
+function markUnsynced(id) {
+  if (!id) return;
+  const m = unsyncedMap();
+  m[id] = Date.now();
+  saveUnsyncedMap(m);
+}
+function clearUnsynced(id) {
+  const m = unsyncedMap();
+  if (!(id in m)) return;
+  delete m[id];
+  saveUnsyncedMap(m);
+}
+function serverConfigured(cfg) {
+  return !!(cfg && cfg.url && (cfg.token || cfg.session));
+}
+
+// Jobs still waiting (only ones that still exist) + deletes waiting.
+function syncBacklog(jobs) {
+  const m = unsyncedMap();
+  const ids = Object.keys(m).filter(id => (jobs || []).some(j => j.id === id));
+  let deletes = 0;
+  try { deletes = loadPendingDeletes().length; } catch (e) {}
+  return { jobIds: ids, deletes: deletes, total: ids.length + deletes };
+}
+
+async function uploadBacklog(jobs, cfg) {
+  const b = syncBacklog(jobs);
+  let ok = 0, fail = 0, lastError = "";
+  for (const id of b.jobIds) {
+    const job = jobs.find(j => j.id === id);
+    if (!job) { clearUnsynced(id); continue; }
+    try { await pushJobToServer(job, cfg); ok++; }
+    catch (e) { fail++; lastError = (e && e.message) || String(e); }
+  }
+  if (b.deletes) {
+    try { await flushPendingDeletes(cfg); } catch (e) { lastError = lastError || (e && e.message) || String(e); }
+  }
+  // Tidy ids of jobs that no longer exist.
+  const m = unsyncedMap();
+  let changed = false;
+  Object.keys(m).forEach(id => { if (!jobs.some(j => j.id === id)) { delete m[id]; changed = true; } });
+  if (changed) saveUnsyncedMap(m);
+  return { ok: ok, fail: fail, lastError: lastError };
+}
+
+function SyncStatusChip({ jobs }) {
+  const e = React.createElement;
+  const cfg = loadServerConfig();
+  const [, force] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const tried = React.useRef(false);
+
+  const run = async (quiet) => {
+    if (busy) return;
+    setBusy(true); if (!quiet) setMsg("");
+    try {
+      const r = await uploadBacklog(jobs, cfg);
+      if (!quiet || r.fail) setMsg(r.fail ? "Couldn’t upload " + r.fail + (r.lastError ? ": " + r.lastError : "") : "All uploaded");
+    } finally {
+      setBusy(false); force(x => x + 1);
+    }
+  };
+
+  React.useEffect(() => {
+    const onChange = () => force(x => x + 1);
+    const onOnline = () => { if (syncBacklog(jobs).total) run(true); };
+    window.addEventListener("zs-sync-changed", onChange);
+    window.addEventListener("online", onOnline);
+    return () => { window.removeEventListener("zs-sync-changed", onChange); window.removeEventListener("online", onOnline); };
+  }, [jobs]);
+
+  // Try once by itself when the list opens with something waiting.
+  React.useEffect(() => {
+    if (tried.current || !serverConfigured(cfg)) return;
+    tried.current = true;
+    if (syncBacklog(jobs).total && (typeof navigator === "undefined" || navigator.onLine !== false)) run(true);
+  }, [jobs]);
+
+  if (!serverConfigured(cfg)) return null;
+  const b = syncBacklog(jobs);
+  if (!b.total) {
+    return e("span", { className: "inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 px-2 py-1" },
+      "✓ All uploaded", msg && msg !== "All uploaded" ? e("span", { className: "text-red-600 font-normal ml-1" }, msg) : null);
+  }
+  const label = (b.jobIds.length ? b.jobIds.length + (b.jobIds.length === 1 ? " job" : " jobs") : "") +
+    (b.jobIds.length && b.deletes ? " + " : "") + (b.deletes ? b.deletes + (b.deletes === 1 ? " delete" : " deletes") : "");
+  return e("div", { className: "flex flex-wrap items-center gap-2" },
+    e("button", {
+      type: "button", onClick: () => run(false), disabled: busy,
+      className: "h-9 px-3 rounded-full text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+    }, busy ? "Uploading…" : "↻ " + label + " not uploaded – upload now"),
+    msg && e("span", { className: "text-xs " + (msg === "All uploaded" ? "text-emerald-700" : "text-red-600") }, msg));
+}
+
+// ---------------------------------------------------------------------------
+// Tester calibration
+// ---------------------------------------------------------------------------
+// Certificates are blocked once the tester's calibration is over 12 months
+// old (jobReadiness). This says so 30 days ahead, on the job list.
+
+function localTodayISO() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+
+function calibrationNotice() {
+  const t = loadTesterSettings() || {};
+  const name = t.testEquipment || "Your tester";
+  const cal = t.testEquipmentCalibrationDate;
+  if (!cal) return { tone: "info", text: "Add your tester’s calibration date in Tester Defaults so the app can remind you before it runs out." };
+  const due = addMonths(cal, 12);
+  if (!due) return null;
+  const today = localTodayISO();
+  const days = Math.round((new Date(due + "T00:00:00") - new Date(today + "T00:00:00")) / 86400000);
+  if (days < 0) return { tone: "bad", text: name + " calibration ran out on " + formatDisplayDate(due) + ". Certificates are blocked until it’s recalibrated and the new date is in Tester Defaults." };
+  if (days <= 30) return { tone: "warn", text: name + " calibration is due " + (days === 0 ? "today" : "in " + days + (days === 1 ? " day" : " days")) + " (" + formatDisplayDate(due) + "). Book it in before certificates are blocked." };
+  return null;
+}
+
+function CalibrationBanner() {
+  const n = calibrationNotice();
+  if (!n) return null;
+  const cls = n.tone === "bad" ? "bg-red-50 border-red-200 text-red-800" : n.tone === "warn" ? "bg-amber-50 border-amber-200 text-amber-900" : "bg-slate-50 border-slate-200 text-slate-600";
+  return React.createElement("div", { className: "border rounded-xl p-3 mb-4 text-sm " + cls, role: n.tone === "info" ? undefined : "alert" },
+    React.createElement("strong", null, n.tone === "info" ? "Calibration date missing. " : "Calibration. "), n.text);
+}
+
+// ---------------------------------------------------------------------------
+// Several identical items at once
+// ---------------------------------------------------------------------------
+// `template` is the item to copy (its description, class, type, make/model,
+// location...) or null for blank items with carry-forward. Readings and
+// checks are never copied. Tags continue the job's sequence.
+
+function itemsFromTemplate(job, template, count) {
+  const out = [];
+  let j = job;
+  for (let i = 0; i < count; i++) {
+    const prev = (j.items && j.items.length) ? j.items[j.items.length - 1] : null;
+    const base = blankItem();
+    const copy = template ? {
+      description: template.description || "",
+      equipmentClass: template.equipmentClass || "I",
+      itemType: template.itemType || "standard",
+      makeModel: template.makeModel || "",
+      location: template.location || "",
+      insulationTestVoltage: template.insulationTestVoltage || "500",
+      cordLength: template.cordLength || "",
+    } : carryForwardFrom(prev);
+    const item = Object.assign({}, base, copy, j.autoTag !== false ? { assetId: nextTagFor(j) } : {}, { id: base.id });
+    item.overallResult = suggestResult(item);
+    out.push(item);
+    j = Object.assign({}, j, { items: (j.items || []).concat([item]) });
+  }
+  return out;
+}
+
+// ======================================================================
+// 26-tag-scan.js
+// Find a tag from an earlier job (typed or scanned) and add it to this job
+// ======================================================================
+//
+// On a retest, scan (or type) the tag on the item. Every job on this device
+// is searched - the hosted app pulls them all from the server - and the
+// latest record of that tag comes up with what it is and how it tested last
+// time. "Add to this job" brings over what the item IS (description, class,
+// pricing type, make/model, serial, location, cord length, QR id, same tag)
+// but none of the readings or checks: those are for today.
+//
+// Camera: the browser's own BarcodeDetector where there is one (Android
+// Chrome: QR and most barcodes); otherwise jsQR (QR codes only), loaded the
+// first time the camera is opened.
+
+const JSQR_FILE = "jsQR.min.js";
+
+function normTag(s) {
+  return String(s || "").trim().toLowerCase().replace(/\s+/g, "");
+}
+
+// What a scanned code means: a verify link (?id=T-001 / ?qr=...), else the text itself.
+function tagFromScan(text) {
+  const raw = String(text || "").trim();
+  try {
+    const u = new URL(raw);
+    const p = u.searchParams;
+    return p.get("id") || p.get("tag") || p.get("qr") || p.get("q") || raw;
+  } catch (e) {
+    return raw;
+  }
+}
+
+// All earlier records of tags matching `q` (exact first, then starts-with),
+// newest first, one entry per tag/QR id. Skips the job being edited.
+function findTagHistory(jobs, q, currentJobId) {
+  const n = normTag(q);
+  if (!n) return [];
+  const hits = [];
+  (jobs || []).forEach(job => {
+    if (job.id === currentJobId) return;
+    (job.items || []).forEach(it => {
+      const tag = normTag(it.assetId), qr = normTag(it.qrId);
+      const exact = tag === n || (qr && qr === n);
+      const starts = !exact && n.length >= 2 && (tag.indexOf(n) === 0 || (qr && qr.indexOf(n) === 0));
+      if (exact || starts) hits.push({ item: it, job: job, exact: exact });
+    });
+  });
+  hits.sort((a, b) => (b.exact - a.exact) || String(b.job.testDate || "").localeCompare(String(a.job.testDate || "")));
+  const seen = {}, out = [];
+  hits.forEach(h => {
+    const key = normTag(h.item.assetId) || normTag(h.item.qrId);
+    if (seen[key]) { seen[key].times++; return; }
+    seen[key] = h; h.times = 1; out.push(h);
+  });
+  return out.slice(0, 12);
+}
+
+// A new item for today from an earlier record of the same physical item.
+function itemFromHistory(prev) {
+  const base = blankItem();
+  const item = Object.assign({}, base, {
+    assetId: prev.assetId || "",
+    _tagManual: true,
+    qrId: prev.qrId || base.qrId,
+    description: prev.description || "",
+    equipmentClass: prev.equipmentClass || "I",
+    itemType: prev.itemType || "standard",
+    makeModel: prev.makeModel || "",
+    serialNumber: prev.serialNumber || "",
+    location: prev.location || "",
+    cordLength: prev.cordLength || "",
+    insulationTestVoltage: prev.insulationTestVoltage || "500",
+    id: base.id,
+  });
+  item.overallResult = suggestResult(item);
+  return item;
+}
+
+function ensureJsQR() {
+  if (typeof window.jsQR === "function") return Promise.resolve();
+  return loadScriptOnce(JSQR_FILE).then(() => {
+    if (typeof window.jsQR !== "function") throw new Error("The QR reader didn't load.");
+  });
+}
+
+function TagScanModal({ jobs, job, onAdd, onClose }) {
+  const e = React.createElement;
+  const [q, setQ] = useState("");
+  const [camOn, setCamOn] = useState(false);
+  const [camMsg, setCamMsg] = useState("");
+  const videoRef = React.useRef(null);
+  const streamRef = React.useRef(null);
+  const loopRef = React.useRef(0);
+  const inputRef = React.useRef(null);
+
+  const stopCam = () => {
+    cancelAnimationFrame(loopRef.current);
+    loopRef.current = 0;
+    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    setCamOn(false);
+  };
+  React.useEffect(() => () => stopCam(), []);
+  React.useEffect(() => { if (!camOn && inputRef.current) inputRef.current.focus(); }, []);
+
+  const found = (text) => {
+    const tag = tagFromScan(text);
+    stopCam();
+    setQ(tag);
+    setCamMsg("Scanned: " + tag);
+    try { if (navigator.vibrate) navigator.vibrate(60); } catch (x) {}
+  };
+
+  const startCam = async () => {
+    setCamMsg("");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCamMsg("This browser can't use the camera here - type the tag instead.");
+      return;
+    }
+    let detector = null;
+    try {
+      if ("BarcodeDetector" in window) {
+        const formats = await window.BarcodeDetector.getSupportedFormats();
+        if (formats && formats.length) detector = new window.BarcodeDetector({ formats: formats });
+      }
+      if (!detector) await ensureJsQR();
+    } catch (err) {
+      setCamMsg((err && err.message) || "The scanner didn't load - type the tag instead.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      streamRef.current = stream;
+      setCamOn(true);
+      const v = videoRef.current;
+      v.srcObject = stream;
+      v.setAttribute("playsinline", "");
+      await v.play();
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      let busy = false;
+      const tick = async () => {
+        if (!streamRef.current) return;
+        if (!busy && v.readyState >= 2 && v.videoWidth) {
+          busy = true;
+          try {
+            if (detector) {
+              const codes = await detector.detect(v);
+              if (codes && codes.length && codes[0].rawValue) { found(codes[0].rawValue); return; }
+            } else {
+              const scale = Math.min(1, 640 / v.videoWidth);
+              canvas.width = Math.round(v.videoWidth * scale);
+              canvas.height = Math.round(v.videoHeight * scale);
+              ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+              const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+              if (code && code.data) { found(code.data); return; }
+            }
+          } catch (x) {}
+          busy = false;
+        }
+        loopRef.current = requestAnimationFrame(tick);
+      };
+      loopRef.current = requestAnimationFrame(tick);
+    } catch (err) {
+      stopCam();
+      setCamMsg(err && err.name === "NotAllowedError" ? "Camera permission was refused - allow it in the browser settings, or type the tag." : "Couldn't start the camera - type the tag instead.");
+    }
+  };
+
+  const results = findTagHistory(jobs, q, job.id);
+  const inJob = (it) => (job.items || []).some(x => (x.qrId && it.qrId && x.qrId === it.qrId) || (normTag(x.assetId) && normTag(x.assetId) === normTag(it.assetId)));
+  const exactHit = results.some(r => r.exact);
+
+  return e("div", { className: "fixed inset-0 z-50 bg-black/50 flex items-end md:items-center justify-center", onClick: () => { stopCam(); onClose(); } },
+    e("div", { className: "bg-white w-full md:max-w-lg rounded-t-2xl md:rounded-2xl flex flex-col", style: { maxHeight: "92vh" }, onClick: ev => ev.stopPropagation() },
+      e("div", { className: "p-4 border-b border-slate-200 flex items-center justify-between" },
+        e("h2", { className: "text-lg font-bold text-slate-800" }, "Find a tag"),
+        e("button", { type: "button", onClick: () => { stopCam(); onClose(); }, className: "h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:bg-slate-100" }, "Close")),
+      e("div", { className: "p-4 overflow-y-auto" },
+        e("div", { className: "flex gap-2" },
+          e("input", {
+            ref: inputRef, value: q, onChange: ev => { setQ(ev.target.value); setCamMsg(""); },
+            placeholder: "Tag number, e.g. T-012", autoCapitalize: "characters", autoComplete: "off",
+            className: "flex-1 min-w-0 h-12 px-3 rounded-xl border border-slate-300 text-base font-mono"
+          }),
+          e("button", {
+            type: "button", onClick: () => camOn ? stopCam() : startCam(),
+            className: "shrink-0 h-12 px-4 rounded-xl font-semibold text-sm " + (camOn ? "bg-slate-700 text-white" : "bg-blue-600 text-white")
+          }, camOn ? "Stop" : "📷 Scan")),
+        e("video", { ref: videoRef, muted: true, playsInline: true, className: "w-full rounded-xl bg-black mt-3 " + (camOn ? "" : "hidden"), style: { maxHeight: "40vh", objectFit: "cover" } }),
+        camOn && e("p", { className: "text-xs text-slate-500 mt-1" }, "Point the camera at the tag's QR code or barcode."),
+        camMsg && e("p", { className: "text-sm text-slate-600 mt-2" }, camMsg),
+
+        q.trim() && results.length === 0 && e("div", { className: "mt-4 text-sm text-slate-600" },
+          "No earlier record of ", e("strong", { className: "font-mono" }, q.trim()), " on this device."),
+        results.map(r => {
+          const it = r.item, j = r.job, already = inJob(it);
+          const last = [it.equipmentClass && "Class " + it.equipmentClass,
+            hasReading(it.earthContinuity) && "earth " + it.earthContinuity + " Ω",
+            hasReading(it.insulationResistance) && "insulation " + it.insulationResistance + " MΩ"].filter(Boolean).join(" · ");
+          return e("div", { key: it.id + j.id, className: "mt-3 border border-slate-200 rounded-xl p-3" },
+            e("div", { className: "flex items-center gap-2 flex-wrap" },
+              e("span", { className: "font-mono font-bold text-slate-800" }, it.assetId || "(no tag)"),
+              e(ResultBadge, { result: it.overallResult || "pass" }),
+              r.times > 1 && e("span", { className: "text-xs text-slate-500" }, "tested " + r.times + " times")),
+            e("div", { className: "font-semibold text-slate-800 mt-1" }, it.description || "No description"),
+            e("div", { className: "text-xs text-slate-500 mt-0.5" },
+              "Last tested " + formatDisplayDate(j.testDate) + " · " + (j.clientCompany || j.clientName || "") + (j.siteAddress ? " · " + j.siteAddress : "")),
+            last && e("div", { className: "text-xs text-slate-500 mt-0.5" }, "Last time: " + last),
+            e("button", {
+              type: "button", disabled: already,
+              onClick: () => { onAdd([itemFromHistory(it)]); stopCam(); onClose(); },
+              className: "mt-2 w-full h-11 rounded-xl text-sm font-semibold " + (already ? "bg-slate-100 text-slate-400" : "bg-blue-600 hover:bg-blue-700 text-white")
+            }, already ? "Already in this job" : "Add to this job"));
+        }),
+        q.trim() && !exactHit && e("button", {
+          type: "button",
+          onClick: () => { const it = blankItem(); onAdd([Object.assign(it, { assetId: q.trim(), _tagManual: true })]); stopCam(); onClose(); },
+          className: "mt-4 w-full h-11 rounded-xl text-sm font-semibold border-2 border-dashed border-blue-300 text-blue-700"
+        }, "Add a new item tagged " + q.trim()))));
+}
+
+// ======================================================================
+// 27-failed-items.js
+// Every item that failed (and hasn't passed since), with repair quotes
+// ======================================================================
+//
+// One list across all jobs: items whose latest record is a fail. An item
+// counts as fixed once a later job has the same tag (or QR id) at the same
+// site passing. From a customer's group, "Quote repairs" builds a quote: each
+// item's part (sell price from the parts list) + the labour Ben types, sent
+// by email through api/reminders.php or copied as text.
+
+function failedItemGroups(jobs) {
+  const latest = {};   // key -> { item, job }
+  const siteOf = j => String(j.siteAddress || "").trim().toLowerCase().replace(/\s+/g, " ");
+  (jobs || []).forEach(job => {
+    (job.items || []).forEach(it => {
+      if (isUnusedItem(it)) return;
+      const id = normTag(it.assetId) || normTag(it.qrId);   // the label first: old jobs re-issued QR ids
+      if (!id) return;
+      const key = siteOf(job) + "|" + id;
+      const prev = latest[key];
+      if (!prev || String(job.testDate || "") > String(prev.job.testDate || "")) latest[key] = { item: it, job: job };
+    });
+    // Untagged failed items can't be matched later: list them from their own job.
+    (job.items || []).forEach(it => {
+      if (isUnusedItem(it) || normTag(it.qrId) || normTag(it.assetId)) return;
+      latest["job:" + job.id + ":" + it.id] = { item: it, job: job };
+    });
+  });
+  const groups = {};
+  Object.keys(latest).forEach(k => {
+    const { item, job } = latest[k];
+    const failed = itemStatus(item) === "fail" || item.overallResult === "fail" || item.removedFromService;
+    if (!failed) return;
+    (groups[job.id] = groups[job.id] || { job: job, items: [] }).items.push(item);
+  });
+  return Object.keys(groups).map(k => groups[k])
+    .sort((a, b) => String(b.job.testDate || "").localeCompare(String(a.job.testDate || "")));
+}
+
+function suggestedPartFor(item, parts) {
+  if (item.partId) return item.partId;
+  const want = (item.repairType || "").toLowerCase();
+  if (!want) return "";
+  const amps = String(item.plugRating || "");
+  const match = fittableParts(parts).find(p => {
+    const n = String(p.name || "").toLowerCase();
+    return n.indexOf(want) >= 0 && (!amps || n.indexOf(amps) >= 0);
+  }) || fittableParts(parts).find(p => String(p.name || "").toLowerCase().indexOf(want) >= 0);
+  return match ? match.id : "";
+}
+
+function RepairQuoteEditor({ group, parts, onDone }) {
+  const e = React.createElement;
+  const cfg = loadServerConfig();
+  const job = group.job;
+  const [lines, setLines] = useState(() => group.items.map(it => ({
+    id: it.id, include: true, tag: it.assetId || "", description: it.description || "Item",
+    fault: it.faultDescription || "", partId: suggestedPartFor(it, parts), labour: "",
+  })));
+  const [to, setTo] = useState(job.clientEmail || "");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  const priced = lines.filter(l => l.include).map(l => {
+    const p = partById(parts, l.partId);
+    return Object.assign({}, l, { part: p ? p.name : "", partPrice: p ? Number(p.sell) || 0 : 0, labourNum: Math.max(0, Number(l.labour) || 0) });
+  });
+  const total = priced.reduce((s, l) => s + l.partPrice + l.labourNum, 0);
+  const set = (id, patch) => setLines(lines.map(l => l.id === id ? Object.assign({}, l, patch) : l));
+
+  const asText = () => {
+    const rows = priced.map(l => "- " + l.description + (l.tag ? " (" + l.tag + ")" : "") + (l.fault ? " - fault: " + l.fault : "") +
+      "\n  " + (l.part ? l.part + " $" + l.partPrice.toFixed(2) : "No part") + (l.labourNum ? " + labour $" + l.labourNum.toFixed(2) : "") +
+      " = $" + (l.partPrice + l.labourNum).toFixed(2));
+    return "Repair quote - ZoltanStudios\n" + (job.siteAddress ? "Site: " + job.siteAddress + "\n" : "") +
+      "These items failed testing on " + formatDisplayDate(job.testDate) + " and are tagged out of service:\n\n" + rows.join("\n") +
+      "\n\nTotal: $" + total.toFixed(2) + " (no GST). Each repaired item is retested and retagged." + (note.trim() ? "\n\n" + note.trim() : "");
+  };
+
+  const send = async () => {
+    if (!priced.length) { setMsg("Tick at least one item."); return; }
+    if (!window.confirm("Email this repair quote ($" + total.toFixed(2) + ") to " + to.trim() + "?")) return;
+    setBusy(true); setMsg("");
+    try {
+      await remindersCall(cfg, "repair_quote", { body: {
+        jobId: job.serverId || job.id, to: to.trim(), note: note,
+        lines: priced.map(l => ({ tag: l.tag, description: l.description, fault: l.fault, part: l.part, partPrice: l.partPrice, labour: l.labourNum })),
+      } });
+      setMsg("Sent to " + to.trim());
+      setTimeout(onDone, 1200);
+    } catch (err) {
+      setMsg(err.message || String(err));
+    }
+    setBusy(false);
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(asText()); setMsg("Copied - paste it into a message or email."); }
+    catch (err) { setMsg("Couldn't copy on this device."); }
+  };
+
+  const fieldCls = "h-10 px-2 rounded-lg border border-slate-300 text-sm bg-white";
+  return e("div", { className: "mt-3 bg-slate-50 border border-slate-200 rounded-xl p-3" },
+    lines.map(l => {
+      const p = partById(parts, l.partId);
+      const sub = (l.include ? (p ? Number(p.sell) || 0 : 0) + Math.max(0, Number(l.labour) || 0) : 0);
+      return e("div", { key: l.id, className: "py-2 border-b border-slate-200 last:border-0" },
+        e("label", { className: "flex items-start gap-2" },
+          e("input", { type: "checkbox", className: "w-5 h-5 mt-0.5", checked: l.include, onChange: ev => set(l.id, { include: ev.target.checked }) }),
+          e("span", { className: "text-sm" }, e("strong", null, l.description), l.tag ? " (" + l.tag + ")" : "",
+            l.fault ? e("span", { className: "block text-xs text-red-700" }, "Fault: " + l.fault) : null)),
+        l.include && e("div", { className: "grid grid-cols-[1fr_auto] gap-2 mt-2 ml-7" },
+          e("select", { className: fieldCls, value: l.partId, onChange: ev => set(l.id, { partId: ev.target.value }) },
+            e("option", { value: "" }, "No part"),
+            fittableParts(parts).map(pp => e("option", { key: pp.id, value: pp.id }, pp.name + " — $" + Number(pp.sell).toFixed(2)))),
+          e("input", { className: fieldCls + " w-28", inputMode: "decimal", placeholder: "Labour $", value: l.labour, onChange: ev => set(l.id, { labour: ev.target.value }) }),
+          e("div", { className: "col-span-2 text-right text-xs text-slate-600" }, "$" + sub.toFixed(2))));
+    }),
+    e("div", { className: "text-right font-bold text-slate-800 mt-2" }, "Total $" + total.toFixed(2), e("span", { className: "font-normal text-xs text-slate-500" }, " (no GST)")),
+    e("label", { className: "block text-xs font-semibold text-slate-600 mt-3 mb-1" }, "Send to"),
+    e("input", { type: "email", inputMode: "email", className: fieldCls + " w-full", value: to, onChange: ev => setTo(ev.target.value), placeholder: "customer@email" }),
+    e("label", { className: "block text-xs font-semibold text-slate-600 mt-3 mb-1" }, "Note (optional)"),
+    e("textarea", { className: "w-full min-h-[64px] p-2 rounded-lg border border-slate-300 text-sm", value: note, onChange: ev => setNote(ev.target.value), placeholder: "e.g. Can do these on the day of your next test." }),
+    e("div", { className: "flex flex-wrap gap-2 mt-3" },
+      e("button", { type: "button", onClick: send, disabled: busy || !REMINDER_EMAIL_RE.test(to.trim()),
+        className: "h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-40" }, busy ? "Sending…" : "Email quote"),
+      e("button", { type: "button", onClick: copy, className: "h-11 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700" }, "Copy as text"),
+      e("button", { type: "button", onClick: onDone, className: "h-11 px-3 rounded-xl text-sm font-semibold text-slate-500" }, "Cancel")),
+    msg && e("p", { className: "text-sm mt-2 " + (/^Sent|^Copied/.test(msg) ? "text-emerald-700" : "text-red-700") }, msg));
+}
+
+function FailedItemsPanel({ jobs, onClose }) {
+  const e = React.createElement;
+  const parts = usePartsCatalogue();
+  const groups = useMemo(() => failedItemGroups(jobs), [jobs]);
+  const [quoting, setQuoting] = useState(null);
+  const count = groups.reduce((s, g) => s + g.items.length, 0);
+  return e("div", { className: "bg-white border-2 border-red-200 rounded-xl p-4 md:p-5 mb-5" },
+    e("div", { className: "flex items-start justify-between gap-3" },
+      e("div", null,
+        e("h2", { className: "text-lg font-bold text-slate-800" }, "Failed items (" + count + ")"),
+        e("p", { className: "text-xs text-slate-500 mt-0.5" }, "Items whose latest test was a fail. They drop off once the same tag passes at that site.")),
+      e("button", { type: "button", onClick: onClose, className: "shrink-0 h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:bg-slate-100" }, "Close")),
+    count === 0 && e("p", { className: "py-6 text-center text-sm text-slate-500" }, "No failed items. 👍"),
+    groups.map(g => e("div", { key: g.job.id, className: "mt-4 border border-slate-200 rounded-xl p-3" },
+      e("div", { className: "flex flex-wrap items-start justify-between gap-2" },
+        e("div", null,
+          e("div", { className: "font-semibold text-slate-800" }, g.job.clientCompany || g.job.clientName || "No name"),
+          e("div", { className: "text-xs text-slate-500" }, [g.job.siteAddress, formatDisplayDate(g.job.testDate), g.job.certNumber].filter(Boolean).join(" · "))),
+        quoting !== g.job.id && e("button", { type: "button", onClick: () => setQuoting(g.job.id),
+          className: "h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold" }, "Quote repairs")),
+      g.items.map(it => e("div", { key: it.id, className: "flex items-start gap-2 mt-2 text-sm" },
+        e("span", { className: "font-mono font-bold text-slate-700 w-16 shrink-0" }, it.assetId || "—"),
+        e("div", { className: "flex-1 min-w-0" },
+          e("div", { className: "text-slate-800" }, it.description || "No description"),
+          (it.faultDescription || it.removedFromService) && e("div", { className: "text-xs text-red-700" },
+            [it.faultDescription && "Fault: " + it.faultDescription, it.removedFromService && "Removed from service"].filter(Boolean).join(" · "))))),
+      quoting === g.job.id && e(RepairQuoteEditor, { group: g, parts: parts, onDone: () => setQuoting(null) }))));
+}
+
 // ======================================================================
 // 15-job-form.js
 // Job form and item table
@@ -7104,6 +7784,7 @@ function RemindersPanel({ onClose }) {
 
 function JobFormView({
   job: initialJob,
+  allJobs,
   onCancel,
   onSave,
   onViewReport,
@@ -7171,6 +7852,33 @@ function JobFormView({
   }, []);
   // Set after an add so the new card can be scrolled into view.
   const [scrollToItemId, setScrollToItemId] = useState(null);
+  // Items made elsewhere (tag finder, add several, copy) go on the end.
+  const [showScan, setShowScan] = useState(false);
+  const [addCount, setAddCount] = useState(1);
+  const appendItems = useCallback(list => {
+    if (!list || !list.length) return;
+    setDirty(true);
+    setJob(j => ({ ...j, items: [...j.items, ...list] }));
+    setScrollToItemId(list[0].id);
+  }, []);
+  const addSeveral = useCallback(n => {
+    const count = Math.max(1, Math.min(100, Number(n) || 1));
+    setDirty(true);
+    setJob(j => {
+      const list = itemsFromTemplate(j, null, count);
+      setTimeout(() => setScrollToItemId(list[0].id), 0);
+      return { ...j, items: [...j.items, ...list] };
+    });
+  }, []);
+  const copyItem = useCallback((item, n) => {
+    const count = Math.max(1, Math.min(100, Number(n) || 1));
+    setDirty(true);
+    setJob(j => {
+      const list = itemsFromTemplate(j, item, count);
+      setTimeout(() => setScrollToItemId(list[0].id), 0);
+      return { ...j, items: [...j.items, ...list] };
+    });
+  }, []);
   const addItem = useCallback(() => {
     setDirty(true);
     const base = blankItem();
@@ -7626,7 +8334,8 @@ function JobFormView({
     jobCtx: jobCtx,
     onUpdate: updateItem,
     onRemove: removeItem,
-    onPick: setPickerItemId
+    onPick: setPickerItemId,
+    onCopy: copyItem
   }))), itemFilter.ids && job.items.every(it => !itemVisible(itemFilter, it)) && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 text-center py-6"
   }, "Nothing here. ", /*#__PURE__*/React.createElement("button", {
@@ -7639,7 +8348,30 @@ function JobFormView({
     className: "mt-4 w-full sm:w-auto h-12 px-5 inline-flex items-center justify-center gap-1.5 border-2 border-dashed border-blue-300 text-blue-700 hover:bg-blue-50 font-semibold text-sm rounded-xl"
   }, /*#__PURE__*/React.createElement(Plus, {
     size: 18
-  }), " Add item"), /*#__PURE__*/React.createElement("p", {
+  }), " Add item"), /*#__PURE__*/React.createElement("div", {
+    className: "mt-3 flex flex-wrap items-center gap-2"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => setShowScan(true),
+    className: "h-11 px-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 font-semibold text-sm"
+  }, "\ud83d\udcf7 Find / scan a tag"), /*#__PURE__*/React.createElement("div", {
+    className: "inline-flex items-center gap-1.5 h-11 pl-3 pr-1 rounded-xl border border-slate-300"
+  }, /*#__PURE__*/React.createElement("span", {
+    className: "text-sm text-slate-600"
+  }, "Add"), /*#__PURE__*/React.createElement("input", {
+    type: "number",
+    inputMode: "numeric",
+    min: 1,
+    max: 100,
+    "aria-label": "How many items to add",
+    value: addCount,
+    onChange: ev => setAddCount(ev.target.value),
+    className: "w-14 h-9 px-2 rounded-lg border border-slate-300 text-sm text-center"
+  }), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: () => { addSeveral(addCount); setAddCount(1); },
+    className: "h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm"
+  }, "items"))), /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400 mt-4 border-t border-slate-100 pt-3"
   }, "Pass/fail suggestions use general thresholds (earth continuity ≤ 1Ω, insulation resistance ≥ 1MΩ, leakage current ≤ 5mA) as a starting point only. Always apply your own professional judgement and the current AS/NZS 3760 requirements — use \"Override\" for any item where your assessment differs.")), /*#__PURE__*/React.createElement(FixedRcdPanel, {
     job: job,
@@ -7656,7 +8388,8 @@ function JobFormView({
       standard: 0,
       power_tool: 0,
       rcd: 0,
-      microwave: 0
+      microwave: 0,
+      three_phase: 0
     };
     job.items.forEach(i => {
       counts[i.itemType || "standard"] = (counts[i.itemType || "standard"] || 0) + 1;
@@ -7670,7 +8403,7 @@ function JobFormView({
     const volumeRate = PRICES.standard;
     const partsTotal = partsTotalFor(job.items, partsCat);
     const partsCount = job.items.filter(i => { const p = partById(partsCat, i.partId); return p && !p.consumable; }).length;
-    const itemTotal = chargeableStd * volumeRate + counts.power_tool * PRICES.power_tool + counts.rcd * PRICES.rcd + counts.microwave * PRICES.microwave;
+    const itemTotal = chargeableStd * volumeRate + counts.power_tool * PRICES.power_tool + counts.three_phase * PRICES.three_phase + counts.rcd * PRICES.rcd + counts.microwave * PRICES.microwave;
     const fixedRcdCount = fixedRcdSummary(job).tested;
     const fixedRcdTotal = fixedRcdTotalPrice(job);
     const lightsCount = lightsSummary(job).pass + lightsSummary(job).fail;
@@ -7684,7 +8417,7 @@ function JobFormView({
       className: "font-semibold text-slate-700"
     }, "Estimated invoice"), /*#__PURE__*/React.createElement("div", {
       className: "flex gap-4 flex-wrap text-slate-600 text-xs"
-    }, /*#__PURE__*/React.createElement("span", null, "Call-out: ", /*#__PURE__*/React.createElement("strong", null, "$" + callOut.toFixed(2))), chargeableStd > 0 && /*#__PURE__*/React.createElement("span", null, "Standard ×", chargeableStd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (chargeableStd * volumeRate).toFixed(2))), partsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Parts ×", partsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", partsTotal.toFixed(2))), counts.power_tool > 0 && /*#__PURE__*/React.createElement("span", null, "Power tools ×", counts.power_tool, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.power_tool * PRICES.power_tool).toFixed(2))), counts.rcd > 0 && /*#__PURE__*/React.createElement("span", null, "RCD ×", counts.rcd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.rcd * PRICES.rcd).toFixed(2))), fixedRcdCount > 0 && /*#__PURE__*/React.createElement("span", null, "Fixed RCDs ×", fixedRcdCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", fixedRcdTotal.toFixed(2))), lightsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Emergency lights ×", lightsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", lightsTotal.toFixed(2))), counts.microwave > 0 && /*#__PURE__*/React.createElement("span", null, "Microwave ×", counts.microwave, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.microwave * PRICES.microwave).toFixed(2))), /*#__PURE__*/React.createElement("span", {
+    }, /*#__PURE__*/React.createElement("span", null, "Call-out: ", /*#__PURE__*/React.createElement("strong", null, "$" + callOut.toFixed(2))), chargeableStd > 0 && /*#__PURE__*/React.createElement("span", null, "Standard ×", chargeableStd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (chargeableStd * volumeRate).toFixed(2))), partsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Parts ×", partsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", partsTotal.toFixed(2))), counts.power_tool > 0 && /*#__PURE__*/React.createElement("span", null, "Power tools ×", counts.power_tool, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.power_tool * PRICES.power_tool).toFixed(2))), counts.three_phase > 0 && /*#__PURE__*/React.createElement("span", null, "3-phase ×", counts.three_phase, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.three_phase * PRICES.three_phase).toFixed(2))), counts.rcd > 0 && /*#__PURE__*/React.createElement("span", null, "RCD ×", counts.rcd, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.rcd * PRICES.rcd).toFixed(2))), fixedRcdCount > 0 && /*#__PURE__*/React.createElement("span", null, "Fixed RCDs ×", fixedRcdCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", fixedRcdTotal.toFixed(2))), lightsCount > 0 && /*#__PURE__*/React.createElement("span", null, "Emergency lights ×", lightsCount, ": ", /*#__PURE__*/React.createElement("strong", null, "$", lightsTotal.toFixed(2))), counts.microwave > 0 && /*#__PURE__*/React.createElement("span", null, "Microwave ×", counts.microwave, ": ", /*#__PURE__*/React.createElement("strong", null, "$", (counts.microwave * PRICES.microwave).toFixed(2))), /*#__PURE__*/React.createElement("span", {
       className: "font-bold text-blue-700"
     }, "Total: $", estimatedTotal.toFixed(2)))), totalItems >= 100 && /*#__PURE__*/React.createElement("p", {
       className: "text-xs text-amber-600 mt-1"
@@ -7730,10 +8463,16 @@ function JobFormView({
     className: "inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2.5 rounded-lg transition-colors shadow-sm"
   }, /*#__PURE__*/React.createElement(FileText, {
     size: 16
-  }), " Save & View Certificate"))), /*#__PURE__*/React.createElement(JobFormPhoneBar, {
+  }), " Save & View Certificate"))), showScan && /*#__PURE__*/React.createElement(TagScanModal, {
+    jobs: allJobs || [],
+    job: job,
+    onAdd: appendItems,
+    onClose: () => setShowScan(false)
+  }), /*#__PURE__*/React.createElement(JobFormPhoneBar, {
     saving: saving,
     dirty: dirty,
     onAdd: addItem,
+    onScan: () => setShowScan(true),
     onSave: () => handleSave(false),
     onReport: () => handleSave(true),
     showAdd: true
@@ -7742,12 +8481,16 @@ function JobFormView({
 
 // Phones only: the save buttons live at the very bottom of a long form, so
 // keep Add item / Save / Certificate within thumb reach the whole time.
-function JobFormPhoneBar({ saving, dirty, onAdd, onSave, onReport, showAdd }) {
+function JobFormPhoneBar({ saving, dirty, onAdd, onScan, onSave, onReport, showAdd }) {
   const e = React.createElement;
   return e("div", {
     className: "md:hidden print:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 px-3 pt-2 flex gap-2",
     style: { paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))" }
   },
+    onScan && e("button", {
+      type: "button", onClick: onScan, "aria-label": "Find or scan a tag",
+      className: "h-12 w-12 shrink-0 inline-flex items-center justify-center rounded-xl border-2 border-slate-300 text-lg"
+    }, "\ud83d\udcf7"),
     showAdd && e("button", {
       type: "button", onClick: onAdd,
       className: "h-12 px-4 inline-flex items-center justify-center gap-1 rounded-xl border-2 border-blue-600 text-blue-700 font-semibold text-sm"
@@ -8549,6 +9292,7 @@ function TestTagRecordsApp() {
   };
   const deleteJob = useCallback(async id => {
     const job = jobs.find(j => j.id === id);
+    clearUnsynced(id);
     const updated = jobs.filter(j => j.id !== id);
     setJobs(updated);
 
@@ -8609,6 +9353,9 @@ function TestTagRecordsApp() {
       return updated;
     });
 
+    // Not on the server until a push succeeds (the job list shows the backlog).
+    if (serverConfigured(loadServerConfig())) markUnsynced(jobToPersist.id);
+
     // Hosted on the website: the server IS the storage, so every save goes
     // straight up. Offline (file://) copies stay local until pushed.
     if (IS_HOSTED) {
@@ -8618,7 +9365,7 @@ function TestTagRecordsApp() {
         setFolderMessage("Saved to server" + (saved && saved.certNumber ? " (" + saved.certNumber + ")" : ""));
         setTimeout(() => setFolderMessage(""), 4000);
       } catch (e) {
-        setError("Saved on this device, but the server save failed: " + (e && e.message ? e.message : "unknown error") + (String(e && e.message).indexOf("sign in") >= 0 ? "" : " It will retry next time you save."));
+        setError("Saved on this device, but the server save failed: " + (e && e.message ? e.message : "unknown error") + (String(e && e.message).indexOf("sign in") >= 0 ? "" : " It\u2019ll upload by itself when the signal\u2019s back (see the job list)."));
       }
     }
   }, [folderHandle, folderStatus]);
@@ -8698,6 +9445,7 @@ function TestTagRecordsApp() {
     onBack: () => setView("list")
   }), view === "form" && activeJob && /*#__PURE__*/React.createElement(JobFormView, {
     job: activeJob,
+    allJobs: jobs,
     onCancel: () => setView("list"),
     onSave: saveJob,
     folderStatus: folderStatus,

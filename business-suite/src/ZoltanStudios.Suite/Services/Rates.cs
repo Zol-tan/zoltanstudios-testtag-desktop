@@ -15,6 +15,7 @@ public sealed class Rates
     public int CallOutIncludes { get; set; } = 0;
     public double PerItemStandard { get; set; } = 5.00;
     public double PerItemPowerTool { get; set; } = 8.00;
+    public double PerItemThreePhase { get; set; } = 12.00;  // 3-phase up to 32 A
     public double PerItemRcd { get; set; } = 10.00;
     public double PerItemMicrowave { get; set; } = 12.00;
     public double PerItem100 { get; set; } = 5.00;   // 100+ is negotiable on the site

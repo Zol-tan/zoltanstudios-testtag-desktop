@@ -14,6 +14,14 @@
 //   optin        POST  email            admin / token  -> undo an unsubscribe (customer asked)
 //   unsubscribe  GET/POST  t            public         -> confirm page, then opt out
 //
+//   reviews      GET                    admin / token  -> recent jobs to ask for a Google review
+//   review_send  POST  jobIds[]         admin / token
+//   repair_quote POST  jobId, to, lines[], note   admin / token  -> emails a repair quote
+//   booking_info GET   [t]              public         -> what book.html pre-fills (from a reminder's token)
+//   book         POST  name, email, phone, site, date, time, items, notes, [t]   public
+//                                                       -> a pending booking request (Business Suite
+//                                                          > Booking Requests) + emails to Ben and the customer
+//
 //   php reminders.php digest            (cron)  -> emails ADMIN_EMAIL the new ones
 //
 // "Due" means: the LATEST job for each client + site (so a site retested
@@ -48,6 +56,15 @@ const REMINDER_DAYS_BEFORE = 7;                 // Ben's choice: a week before
 const REMINDER_OVERDUE_DAYS = 120;              // stop listing sites this long overdue
 const REMINDER_PHONE = '0411 866 761';
 const REMINDER_MAX_PER_SEND = 50;
+const REVIEW_URL = 'https://g.page/r/CZAb_fi8Ca-EECE/review';
+const REVIEW_AFTER_DAYS = 1;       // ask a day after the job
+const REVIEW_WINDOW_DAYS = 60;     // ...and not for jobs older than this
+
+// Published rates (test-and-tag.html) - keep in step with TT_PRICES in the app.
+const TT_RATE = ['callOut' => 30.00, 'standard' => 5.00, 'power_tool' => 8.00, 'three_phase' => 12.00,
+                 'rcd' => 10.00, 'microwave' => 12.00, 'fixedRcd' => 10.00, 'light' => 10.00];
+const TT_RATE_LABEL = ['standard' => 'standard items', 'power_tool' => 'power tools', 'three_phase' => '3-phase items',
+                       'rcd' => 'portable RCDs', 'microwave' => 'microwaves', 'fixedRcd' => 'safety switches', 'light' => 'emergency lights'];
 
 function rem_site_url(): string {
     return rtrim(defined('SITE_URL') ? SITE_URL : 'https://zoltanstudios.au', '/');
@@ -94,6 +111,13 @@ function rem_ensure_schema(): void
         status VARCHAR(10) NOT NULL DEFAULT 'sent',
         error VARCHAR(255) NOT NULL DEFAULT '',
         unsub_token VARCHAR(64) NOT NULL DEFAULT '',
+        created_at VARCHAR(40) NOT NULL DEFAULT '')");
+    try { $pdo->query('SELECT extra_json FROM tt_jobs LIMIT 0'); }
+    catch (PDOException $e) { $pdo->exec('ALTER TABLE tt_jobs ADD COLUMN extra_json LONGTEXT NULL'); }
+    $pdo->exec("CREATE TABLE IF NOT EXISTS tt_public_hits (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        bucket VARCHAR(20) NOT NULL DEFAULT '',
+        ip VARCHAR(64) NOT NULL DEFAULT '',
         created_at VARCHAR(40) NOT NULL DEFAULT '')");
     $pdo->exec("CREATE TABLE IF NOT EXISTS tt_reminder_optout (
         email VARCHAR(255) NOT NULL PRIMARY KEY,
@@ -151,7 +175,7 @@ function rem_due_rows(int $days, ?string $onlyJob = null): array
     rem_ensure_schema();
     $pdo = db();
     $jobs = $pdo->query("SELECT id, cert_number, client_id, client_name, client_company, client_email, client_phone,
-                                site_address, test_date, next_test_date, retest_months, job_type
+                                site_address, test_date, next_test_date, retest_months, job_type, extra_json
                            FROM tt_jobs
                           WHERE next_test_date IS NOT NULL AND next_test_date <> ''")->fetchAll();
 
@@ -166,7 +190,7 @@ function rem_due_rows(int $days, ?string $onlyJob = null): array
     $today = rem_today();
     $optouts = rem_optouts();
     $userEmail = $pdo->prepare('SELECT email, first_name FROM users WHERE id = ?');
-    $countItems = $pdo->prepare('SELECT COUNT(*) AS n FROM tt_items WHERE job_id = ?');
+    $countItems = $pdo->prepare('SELECT item_type, COUNT(*) AS n FROM tt_items WHERE job_id = ? GROUP BY item_type');
     $sent = $pdo->prepare("SELECT kind, status, created_at, email FROM tt_reminders WHERE job_id = ? AND due_date = ? ORDER BY created_at");
 
     $rows = [];
@@ -188,12 +212,21 @@ function rem_due_rows(int $days, ?string $onlyJob = null): array
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) $email = '';
 
         $countItems->execute([$j['id']]);
-        $items = (int)($countItems->fetch()['n'] ?? 0);
+        $byType = [];
+        foreach ($countItems->fetchAll() as $c) {
+            $t = (string)$c['item_type'];
+            if (!isset(TT_RATE[$t]) || in_array($t, ['callOut', 'fixedRcd', 'light'], true)) $t = 'standard';
+            $byType[$t] = ($byType[$t] ?? 0) + (int)$c['n'];
+        }
+        $items = array_sum($byType);
+        $est = rem_estimate($byType, json_decode((string)($j['extra_json'] ?? ''), true) ?: []);
 
         $sent->execute([$j['id'], $due]);
-        $reminded = null; $failed = null; $digested = false;
+        $reminded = null; $failed = null; $digested = false; $booked = null;
         foreach ($sent->fetchAll() as $s) {
             if ($s['kind'] === 'digest') { $digested = true; continue; }
+            if ($s['kind'] === 'booking') { $booked = $s['created_at']; continue; }
+            if ($s['kind'] !== 'customer') continue;
             if ($s['status'] === 'sent') $reminded = $s['created_at'];
             else $failed = $s['created_at'];
         }
@@ -213,6 +246,9 @@ function rem_due_rows(int $days, ?string $onlyJob = null): array
             'retestMonths' => (int)$j['retest_months'],
             'jobType' => (string)($j['job_type'] ?? 'test_tag') ?: 'test_tag',
             'itemCount' => $items,
+            'estimate' => $est['total'],
+            'estimateParts' => $est['parts'],
+            'bookedAt' => $booked,
             'remindedAt' => $reminded,
             'failedAt' => $failed,
             'digested' => $digested,
@@ -223,8 +259,44 @@ function rem_due_rows(int $days, ?string $onlyJob = null): array
     return $rows;
 }
 
+// ---------------------------------------------------------------- estimates
+/**
+ * What the last visit would cost at today's published rates: call-out, items
+ * by pricing type, plus the fixed safety switches and emergency lights from
+ * the job's extras. Returns ['total' => float, 'parts' => "45 standard items, 2 power tools ..."].
+ */
+function rem_estimate(array $byType, array $extra): array
+{
+    $counts = $byType;
+    $fixed = 0;
+    foreach ((array)($extra['fixedRcd']['rows'] ?? []) as $row) {
+        if (is_array($row) && in_array((string)($row['method'] ?? ''), ['time', 'push'], true)) $fixed++;
+    }
+    if ($fixed) $counts['fixedRcd'] = $fixed;
+    $lights = 0;
+    foreach ((array)($extra['emergencyLights']['rows'] ?? []) as $row) {
+        if (is_array($row) && in_array((string)($row['result'] ?? ''), ['pass', 'fail'], true)) $lights++;
+    }
+    if ($lights) $counts['light'] = $lights;
+    $n = array_sum($counts);
+    if ($n === 0) return ['total' => 0.0, 'parts' => ''];
+    $total = TT_RATE['callOut'];
+    $parts = [];
+    foreach (['standard', 'power_tool', 'three_phase', 'rcd', 'microwave', 'fixedRcd', 'light'] as $k) {
+        if (empty($counts[$k])) continue;
+        $total += $counts[$k] * TT_RATE[$k];
+        $parts[] = $counts[$k] . ' ' . TT_RATE_LABEL[$k];
+    }
+    return ['total' => round($total, 2), 'parts' => implode(', ', $parts)];
+}
+
+function rem_money(float $v): string
+{
+    return '$' . number_format($v, 2);
+}
+
 // ---------------------------------------------------------------- email
-function rem_email(array $r, string $unsubUrl): array
+function rem_email(array $r, string $unsubUrl, string $bookUrl = ''): array
 {
     $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES); };
     // Portal first name, else the first word of the client's name ("Sam Lee" -> "Sam").
@@ -249,13 +321,16 @@ function rem_email(array $r, string $unsubUrl): array
         . ($r['certNumber'] !== '' ? '<li><strong>Last certificate:</strong> ' . $h($r['certNumber']) . '</li>' : '')
         . (!$isGen && $r['itemCount'] > 0 ? '<li><strong>Items tested last time:</strong> ' . (int)$r['itemCount'] . '</li>' : '')
         . ($r['retestMonths'] > 0 ? '<li><strong>Retest interval:</strong> every ' . (int)$r['retestMonths'] . ' months</li>' : '')
+        . (!$isGen && ($r['estimate'] ?? 0) > 0
+            ? '<li><strong>Estimate for the same again:</strong> about ' . $h(rem_money((float)$r['estimate']))
+              . ' (' . $h(rem_money(TT_RATE['callOut'])) . ' call-out, ' . $h($r['estimateParts']) . '; no GST)</li>' : '')
         . '</ul>'
-        . '<p>To book a time, reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>'
+        . '<p>Pick a day that suits with the button below, reply to this email, or call ' . $h(REMINDER_PHONE) . '.</p>'
         . '<p style="font-size:12px;color:#6B7794;margin-top:22px">You\'re getting this because ZoltanStudios tests and tags equipment for you. '
-        . '<a href="' . $h($unsubUrl) . '" style="color:#6B7794">Stop retest reminders</a>.</p>';
+        . '<a href="' . $h($unsubUrl) . '" style="color:#6B7794">Stop these emails</a>.</p>';
 
     $html = email_template($overdue ? 'Your ' . $what . ' is overdue' : 'Your ' . $what . ' is due soon', $body,
-        'Book your retest', rem_site_url() . '/test-and-tag.html');
+        'Book your retest', $bookUrl !== '' ? $bookUrl : rem_site_url() . '/book.html');
     return ['subject' => $subject, 'html' => $html];
 }
 
@@ -264,6 +339,36 @@ function rem_record(string $jobId, string $due, string $kind, string $email, str
     db()->prepare('INSERT INTO tt_reminders (id, job_id, due_date, kind, email, status, error, unsub_token, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([new_id(), $jobId, $due, $kind, $email, $status, substr($error, 0, 255), $unsub, now()]);
+}
+
+// ---------------------------------------------------------------- public helpers
+/** Per-IP limit for the public booking form (the session throttle is easy to dodge). */
+function rem_ip_throttle(string $bucket, int $max, int $windowSeconds): void
+{
+    rem_ensure_schema();
+    $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64);
+    $since = gmdate('Y-m-d H:i:s', time() - $windowSeconds);
+    $s = db()->prepare('SELECT COUNT(*) AS n FROM tt_public_hits WHERE bucket = ? AND ip = ? AND created_at >= ?');
+    $s->execute([$bucket, $ip, $since]);
+    if ((int)($s->fetch()['n'] ?? 0) >= $max) json_error(429, 'Too many requests - please try again later, or call ' . REMINDER_PHONE . '.');
+    db()->prepare('INSERT INTO tt_public_hits (id, bucket, ip, created_at) VALUES (?, ?, ?, ?)')->execute([new_id(), $bucket, $ip, gmdate('Y-m-d H:i:s')]);
+    db()->prepare('DELETE FROM tt_public_hits WHERE created_at < ?')->execute([gmdate('Y-m-d H:i:s', time() - 86400 * 7)]);
+}
+
+/** The reminder (and its job's row) a booking link's token came from, or null. */
+function rem_token_job(string $t): ?array
+{
+    if (!preg_match('/^[a-f0-9]{32}$/', $t)) return null;
+    rem_ensure_schema();
+    $s = db()->prepare("SELECT job_id, email FROM tt_reminders WHERE unsub_token = ? AND kind = 'customer'");
+    $s->execute([$t]);
+    $rem = $s->fetch();
+    if (!$rem) return null;
+    $rows = rem_due_rows(0, (string)$rem['job_id']);
+    if (!$rows) return null;
+    $r = $rows[0];
+    if ($r['email'] === '') $r['email'] = (string)$rem['email'];
+    return $r;
 }
 
 // ---------------------------------------------------------------- unsubscribe page
@@ -295,7 +400,7 @@ switch (action()) {
         $rows = rem_due_rows(0, trim((string)field('jobId', '')));
         if (!$rows) json_error(404, 'Job not found.');
         $r = $rows[0];
-        $mail = rem_email($r, rem_site_url() . '/api/reminders.php?action=unsubscribe&t=preview');
+        $mail = rem_email($r, rem_site_url() . '/api/reminders.php?action=unsubscribe&t=preview', rem_site_url() . '/book.html?t=preview');
         json_ok(['to' => $r['email'], 'subject' => $mail['subject'], 'html' => $mail['html']]);
         break;
     }
@@ -328,7 +433,7 @@ switch (action()) {
             if ($r['optedOut']) { $results[] = $base + ['status' => 'skipped', 'reason' => 'Unsubscribed from reminders']; continue; }
             if ($r['remindedAt'] && !$force) { $results[] = $base + ['status' => 'skipped', 'reason' => 'Already reminded ' . rem_local_date((string)$r['remindedAt'])]; continue; }
             $token = bin2hex(random_bytes(16));
-            $mail = rem_email($r, rem_site_url() . '/api/reminders.php?action=unsubscribe&t=' . $token);
+            $mail = rem_email($r, rem_site_url() . '/api/reminders.php?action=unsubscribe&t=' . $token, rem_site_url() . '/book.html?t=' . $token);
             $ok = send_mail($r['email'], $mail['subject'], $mail['html']);
             rem_record($id, $r['nextTestDate'], 'customer', $r['email'], $ok ? 'sent' : 'failed', $ok ? '' : 'mail server refused', $token);
             $results[] = $base + ($ok ? ['status' => 'sent'] : ['status' => 'failed', 'reason' => 'The mail server refused it - check mail settings in cPanel']);
@@ -359,7 +464,7 @@ switch (action()) {
         rem_ensure_schema();
         throttle('reminder_unsub', 30, 600);
         $t = trim((string)field('t', ''));
-        $s = db()->prepare("SELECT email FROM tt_reminders WHERE unsub_token = ? AND unsub_token <> '' AND kind = 'customer'");
+        $s = db()->prepare("SELECT email FROM tt_reminders WHERE unsub_token = ? AND unsub_token <> '' AND kind IN ('customer', 'review', 'repair')");
         $s->execute([$t]);
         $row = $t !== '' && preg_match('/^[a-f0-9]{32}$/', $t) ? $s->fetch() : false;
         if (!$row) rem_page('Link not recognised', '<p>This link isn\'t valid. To stop reminders, just reply to the email and ask.</p>');
@@ -371,12 +476,12 @@ switch (action()) {
             if (!$ins->fetch()) {
                 db()->prepare('INSERT INTO tt_reminder_optout (email, source, created_at) VALUES (?, ?, ?)')->execute([$email, 'link', now()]);
             }
-            rem_page('You\'re unsubscribed', '<p>We won\'t send retest reminders to <strong>' . $shown . '</strong> any more.</p>'
+            rem_page('You\'re unsubscribed', '<p>We won\'t send retest reminders or other emails like this to <strong>' . $shown . '</strong> any more.</p>'
                 . '<p>Changed your mind? Just reply to any of our emails.</p>');
         }
-        rem_page('Stop retest reminders?', '<p>Stop sending test and tag retest reminders to <strong>' . $shown . '</strong>?</p>'
+        rem_page('Stop these emails?', '<p>Stop sending retest reminders and other emails like this to <strong>' . $shown . '</strong>?</p>'
             . '<form method="post"><input type="hidden" name="t" value="' . htmlspecialchars($t, ENT_QUOTES) . '">'
-            . '<button type="submit" style="background:#1A2B47;color:#fff;border:0;border-radius:8px;padding:12px 22px;font-weight:700;font-size:15px;cursor:pointer">Yes, stop reminders</button></form>');
+            . '<button type="submit" style="background:#1A2B47;color:#fff;border:0;border-radius:8px;padding:12px 22px;font-weight:700;font-size:15px;cursor:pointer">Yes, stop these emails</button></form>');
         break;
     }
 
@@ -409,6 +514,216 @@ switch (action()) {
         if ($ok) foreach ($rows as $r) rem_record($r['jobId'], $r['nextTestDate'], 'digest', ADMIN_EMAIL, 'sent', '', '');
         if ($ZS_CLI) { fwrite($ok ? STDOUT : STDERR, $ok ? "Digest sent ($n)\n" : "Digest could not be sent\n"); exit($ok ? 0 : 1); }
         json_ok(['sent' => $ok, 'count' => $n]);
+        break;
+    }
+
+    // ---- Google review requests -------------------------------------------
+    // Jobs tested 1-60 days ago, one per customer email, that haven't been
+    // asked in the last year. Ben picks and sends; nothing goes automatically.
+    case 'reviews': {
+        rem_require_auth(false);
+        rem_ensure_schema();
+        $today = rem_today();
+        $from = (new DateTime($today))->modify('-' . REVIEW_WINDOW_DAYS . ' days')->format('Y-m-d');
+        $to = (new DateTime($today))->modify('-' . REVIEW_AFTER_DAYS . ' days')->format('Y-m-d');
+        $s = db()->prepare("SELECT id, cert_number, client_id, client_name, client_company, client_email, site_address, test_date
+                              FROM tt_jobs WHERE test_date >= ? AND test_date <= ? ORDER BY test_date DESC");
+        $s->execute([$from, $to]);
+        $optouts = rem_optouts();
+        $asked = [];
+        $q = db()->prepare("SELECT email, MAX(created_at) AS at FROM tt_reminders WHERE kind = 'review' AND status = 'sent' AND created_at >= ? GROUP BY email");
+        $q->execute([gmdate('Y-m-d H:i:s', time() - 365 * 86400)]);
+        foreach ($q->fetchAll() as $a) $asked[strtolower((string)$a['email'])] = $a['at'];
+        $u = db()->prepare('SELECT email, first_name FROM users WHERE id = ?');
+        $seen = [];
+        $rows = [];
+        foreach ($s->fetchAll() as $j) {
+            $email = strtolower(trim((string)$j['client_email']));
+            $first = '';
+            if (trim((string)$j['client_id']) !== '') {
+                $u->execute([$j['client_id']]);
+                if ($x = $u->fetch()) { if ($email === '') $email = strtolower(trim((string)$x['email'])); $first = (string)$x['first_name']; }
+            }
+            $key = $email !== '' ? $email : 'job:' . $j['id'];
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $rows[] = [
+                'jobId' => $j['id'], 'certNumber' => (string)$j['cert_number'],
+                'clientName' => (string)$j['client_name'], 'clientCompany' => (string)$j['client_company'], 'firstName' => $first,
+                'email' => filter_var($email, FILTER_VALIDATE_EMAIL) ? $email : '',
+                'siteAddress' => (string)$j['site_address'], 'testDate' => (string)$j['test_date'],
+                'askedAt' => $asked[$email] ?? null,
+                'optedOut' => $email !== '' && isset($optouts[$email]),
+            ];
+        }
+        json_ok(['reviewUrl' => REVIEW_URL, 'rows' => $rows]);
+        break;
+    }
+
+    case 'review_send': {
+        rem_require_auth(true);
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        $ids = input()['jobIds'] ?? [];
+        if (!is_array($ids) || !$ids) json_error(400, 'Pick at least one customer.');
+        if (count($ids) > REMINDER_MAX_PER_SEND) json_error(400, 'Send at most ' . REMINDER_MAX_PER_SEND . ' at a time.');
+        $optouts = rem_optouts();
+        $get = db()->prepare('SELECT id, client_id, client_name, client_email, site_address, test_date FROM tt_jobs WHERE id = ?');
+        $u = db()->prepare('SELECT email, first_name FROM users WHERE id = ?');
+        $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES); };
+        $results = [];
+        foreach ($ids as $id) {
+            $get->execute([(string)$id]);
+            $j = $get->fetch();
+            if (!$j) { $results[] = ['jobId' => $id, 'status' => 'skipped', 'reason' => 'Job not found']; continue; }
+            $email = strtolower(trim((string)$j['client_email']));
+            $first = '';
+            if (trim((string)$j['client_id']) !== '') {
+                $u->execute([$j['client_id']]);
+                if ($x = $u->fetch()) { if ($email === '') $email = strtolower(trim((string)$x['email'])); $first = (string)$x['first_name']; }
+            }
+            $base = ['jobId' => $id, 'clientName' => $j['client_name'], 'to' => $email];
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) { $results[] = $base + ['status' => 'skipped', 'reason' => 'No email address']; continue; }
+            if (isset($optouts[$email])) { $results[] = $base + ['status' => 'skipped', 'reason' => 'Unsubscribed']; continue; }
+            if ($first === '') $first = trim((string)strtok(trim((string)$j['client_name']), ' '));
+            $token = bin2hex(random_bytes(16));
+            $unsub = rem_site_url() . '/api/reminders.php?action=unsubscribe&t=' . $token;
+            $body = '<p>Hi ' . $h($first !== '' ? $first : 'there') . ',</p>'
+                . '<p>Thanks for having ZoltanStudios test and tag your equipment' . ($j['site_address'] ? ' at ' . $h($j['site_address']) : '') . '.</p>'
+                . '<p>If you were happy with the job, a quick Google review would really help a small local business. It only takes a minute.</p>'
+                . '<p style="font-size:12px;color:#6B7794;margin-top:22px">Anything not right? Just reply to this email. '
+                . '<a href="' . $h($unsub) . '" style="color:#6B7794">Stop these emails</a>.</p>';
+            $ok = send_mail($email, 'How did we go? - ZoltanStudios', email_template('How did we go?', $body, 'Leave a Google review', REVIEW_URL));
+            rem_record((string)$id, '', 'review', $email, $ok ? 'sent' : 'failed', $ok ? '' : 'mail server refused', $token);
+            $results[] = $base + ($ok ? ['status' => 'sent'] : ['status' => 'failed', 'reason' => 'The mail server refused it']);
+        }
+        json_ok(['results' => $results]);
+        break;
+    }
+
+    // ---- Repair quote for failed items -------------------------------------
+    // lines: [{tag, description, fault, part, partPrice, labour}] - prices as
+    // Ben set them in the app (part sell price + labour he typed).
+    case 'repair_quote': {
+        rem_require_auth(true);
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        rem_ensure_schema();
+        $in = input();
+        $to = strtolower(trim((string)($in['to'] ?? '')));
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) json_error(400, 'A valid customer email address is needed.');
+        if (isset(rem_optouts()[$to])) json_error(400, "$to has unsubscribed from our emails. Send this one from your own email instead.");
+        $lines = is_array($in['lines'] ?? null) ? $in['lines'] : [];
+        if (!$lines) json_error(400, 'Add at least one item to the quote.');
+        $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES); };
+        $total = 0.0;
+        $rowsHtml = '';
+        foreach ($lines as $l) {
+            if (!is_array($l)) continue;
+            $part = max(0, (float)($l['partPrice'] ?? 0));
+            $lab = max(0, (float)($l['labour'] ?? 0));
+            $sub = round($part + $lab, 2);
+            $total += $sub;
+            $rowsHtml .= '<tr><td style="padding:8px 6px;border-bottom:1px solid #DDE3ED;vertical-align:top">'
+                . '<strong>' . $h($l['description'] ?? 'Item') . '</strong>' . (!empty($l['tag']) ? ' <span style="color:#6B7794">(' . $h($l['tag']) . ')</span>' : '')
+                . (!empty($l['fault']) ? '<br><span style="color:#b91c1c;font-size:13px">Fault: ' . $h($l['fault']) . '</span>' : '')
+                . '<br><span style="font-size:13px">' . (!empty($l['part']) ? $h($l['part']) . ' ' . $h(rem_money($part)) : 'No part') . ($lab > 0 ? ' + labour ' . $h(rem_money($lab)) : '') . '</span></td>'
+                . '<td style="padding:8px 6px;border-bottom:1px solid #DDE3ED;text-align:right;vertical-align:top;white-space:nowrap">' . $h(rem_money($sub)) . '</td></tr>';
+        }
+        $jobId = (string)($in['jobId'] ?? '');
+        $j = null;
+        if ($jobId !== '') { $s = db()->prepare('SELECT client_name, site_address, cert_number, test_date FROM tt_jobs WHERE id = ?'); $s->execute([$jobId]); $j = $s->fetch() ?: null; }
+        $first = $j ? trim((string)strtok(trim((string)$j['client_name']), ' ')) : '';
+        $token = bin2hex(random_bytes(16));
+        $note = trim((string)($in['note'] ?? ''));
+        $body = '<p>Hi ' . $h($first !== '' ? $first : 'there') . ',</p>'
+            . '<p>' . ($j ? 'When we tested your equipment' . ($j['site_address'] ? ' at ' . $h($j['site_address']) : '') . ' on ' . $h(rem_nice_date((string)$j['test_date'])) . ', ' : '')
+            . 'the items below failed and were tagged out of service. They must not be used until they\'re repaired or replaced. Here\'s what the repairs would cost:</p>'
+            . '<table style="width:100%;border-collapse:collapse;font-size:14px">' . $rowsHtml
+            . '<tr><td style="padding:10px 6px;text-align:right"><strong>Total</strong></td><td style="padding:10px 6px;text-align:right"><strong>' . $h(rem_money($total)) . '</strong></td></tr></table>'
+            . '<p style="font-size:12px;color:#6B7794">No GST. Each repaired item is retested and retagged.</p>'
+            . ($note !== '' ? '<p>' . nl2br($h($note)) . '</p>' : '')
+            . '<p>To go ahead, just reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>'
+            . '<p style="font-size:12px;color:#6B7794;margin-top:22px"><a href="' . $h(rem_site_url() . '/api/reminders.php?action=unsubscribe&t=' . $token) . '" style="color:#6B7794">Stop these emails</a>.</p>';
+        $subject = 'Repair quote for failed equipment' . ($j && $j['cert_number'] ? ' (' . $j['cert_number'] . ')' : '') . ' - ZoltanStudios';
+        $ok = send_mail($to, $subject, email_template('Repair quote', $body));
+        rem_record($jobId, '', 'repair', $to, $ok ? 'sent' : 'failed', $ok ? '' : 'mail server refused', $token);
+        if (!$ok) json_error(500, 'The mail server refused it - check mail settings in cPanel.');
+        json_ok(['to' => $to, 'total' => round($total, 2)]);
+        break;
+    }
+
+    // ---- Booking page (public) ----------------------------------------------
+    case 'booking_info': {
+        $r = rem_token_job(trim((string)field('t', '')));
+        if (!$r) json_ok(['known' => false, 'phone' => REMINDER_PHONE]);
+        json_ok([
+            'known' => true, 'phone' => REMINDER_PHONE,
+            'name' => $r['clientName'], 'company' => $r['clientCompany'], 'email' => $r['email'], 'phoneOnFile' => $r['phone'],
+            'site' => $r['siteAddress'], 'itemCount' => $r['itemCount'], 'estimate' => $r['estimate'], 'estimateParts' => $r['estimateParts'],
+            'callOut' => TT_RATE['callOut'], 'lastTestDate' => $r['testDate'], 'dueDate' => $r['nextTestDate'],
+            'isGenerator' => $r['jobType'] === 'generator_inspection',
+        ]);
+        break;
+    }
+
+    case 'book': {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        $in = input();
+        if (trim((string)($in['website'] ?? '')) !== '') json_ok(['ok' => true]);   // honeypot: pretend it worked
+        rem_ip_throttle('book', 6, 3600);
+        $name = trim(strip_tags((string)($in['name'] ?? '')));
+        $email = strtolower(trim((string)($in['email'] ?? '')));
+        $phone = trim(strip_tags((string)($in['phone'] ?? '')));
+        $site = trim(strip_tags((string)($in['site'] ?? '')));
+        $date = trim((string)($in['date'] ?? ''));
+        $time = in_array($in['time'] ?? '', ['morning', 'afternoon', 'any'], true) ? $in['time'] : 'any';
+        $items = trim(strip_tags((string)($in['items'] ?? '')));
+        $notes = trim(strip_tags((string)($in['notes'] ?? '')));
+        if ($name === '' || $site === '') json_error(400, 'Please add your name and the site address.');
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) && $phone === '') json_error(400, 'Please add an email address or phone number so we can confirm.');
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) json_error(400, 'That email address doesn\'t look right.');
+        $d = DateTime::createFromFormat('!Y-m-d', $date);
+        if (!$d || $d->format('Y-m-d') !== $date || $date <= rem_today()) json_error(400, 'Please pick a date from tomorrow on.');
+        foreach (['name' => 120, 'phone' => 40, 'site' => 255, 'items' => 60, 'notes' => 2000] as $k => $max) {
+            if (strlen($$k) > $max) json_error(400, 'Please shorten the ' . $k . '.');
+        }
+        $r = rem_token_job(trim((string)($in['t'] ?? '')));
+        $who = $r && trim((string)($r['clientCompany'] ?: '')) !== '' ? $r['clientCompany'] : $name;
+
+        // events.user_id is required (and a foreign key): the customer's
+        // portal account if the job has one, otherwise the admin's own.
+        $userId = '';
+        if ($r) {
+            $s = db()->prepare('SELECT client_id FROM tt_jobs WHERE id = ?');
+            $s->execute([$r['jobId']]);
+            $userId = trim((string)($s->fetchColumn() ?: ''));
+        }
+        if ($userId === '') $userId = (string)(db()->query('SELECT id FROM users WHERE is_admin = 1 ORDER BY created_at LIMIT 1')->fetchColumn() ?: '');
+        if ($userId === '') json_error(500, 'Bookings aren\'t set up yet - please call ' . REMINDER_PHONE . '.');
+
+        $when = ['morning' => 'Morning', 'afternoon' => 'Afternoon', 'any' => 'Any time'][$time];
+        $noteText = "Booking request from " . ($r ? 'a retest reminder email' : 'the website') . "\n"
+            . "Name: $name\n" . ($email !== '' ? "Email: $email\n" : '') . ($phone !== '' ? "Phone: $phone\n" : '')
+            . "Site: $site\nPreferred: " . rem_nice_date($date) . " ($when)\n"
+            . ($items !== '' ? "Items (approx): $items\n" : '')
+            . ($r ? 'Last job: ' . $r['certNumber'] . ', ' . rem_nice_date($r['testDate']) . ', ' . $r['itemCount'] . ' items'
+                    . ($r['estimate'] > 0 ? ', estimate ' . rem_money((float)$r['estimate']) : '') . "\n" : '')
+            . ($notes !== '' ? "Notes: $notes\n" : '');
+        $eventId = new_id();
+        db()->prepare('INSERT INTO events (id, user_id, title, event_date, event_time, status, notes, created_at) VALUES (?,?,?,?,?,?,?,?)')
+            ->execute([$eventId, $userId, 'Test & tag booking request - ' . $who, $date, $time === 'afternoon' ? '12:30' : '08:00', 'pending', $noteText, now()]);
+        if ($r) rem_record($r['jobId'], $r['nextTestDate'], 'booking', $email, 'sent', '', '');
+
+        $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES); };
+        @send_mail(ADMIN_EMAIL, 'New booking request: ' . $who . ' - ' . rem_nice_date($date),
+            email_template('New booking request', '<pre style="font-family:inherit;white-space:pre-wrap">' . $h($noteText) . '</pre>'
+                . '<p>Confirm or decline it in the Business Suite under Booking Requests.</p>'));
+        if ($email !== '' && !isset(rem_optouts()[$email])) {
+            @send_mail($email, 'We\'ve got your booking request - ZoltanStudios',
+                email_template('Thanks - request received', '<p>Hi ' . $h(trim((string)strtok($name, ' '))) . ',</p>'
+                    . '<p>We\'ve got your request for test and tag at <strong>' . $h($site) . '</strong> on <strong>' . $h(rem_nice_date($date)) . '</strong> (' . $h(strtolower($when)) . ').</p>'
+                    . '<p>We\'ll confirm the time with you shortly. Need to change something? Reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>'));
+        }
+        json_ok(['ok' => true, 'date' => $date]);
         break;
     }
 

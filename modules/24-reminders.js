@@ -72,6 +72,7 @@ function RemindersPanel({ onClose }) {
   const [sending, setSending] = useState(false);
   const [results, setResults] = useState(null);
   const [range, setRange] = useState(30);          // days ahead to list
+  const [tab, setTab] = useState('retest');        // 'retest' | 'reviews'
   const [typed, setTyped] = useState({});          // jobId -> email typed for customers with none on file
 
   const load = async (days) => {
@@ -135,14 +136,30 @@ function RemindersPanel({ onClose }) {
 
   const chip = (cls, text) => e('span', { className: 'inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ' + cls }, text);
 
+  const tabs = e('div', { className: 'flex gap-1 mt-3 bg-slate-100 rounded-xl p-1' },
+    [['retest', 'Retest reminders'], ['reviews', 'Review requests']].map(([k, label]) => e('button', {
+      key: k, type: 'button', 'aria-pressed': tab === k, onClick: () => setTab(k),
+      className: 'flex-1 h-10 rounded-lg text-sm font-semibold ' + (tab === k ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500')
+    }, label)));
+
+  if (tab === 'reviews') {
+    return e('div', { className: 'bg-white border-2 border-blue-200 rounded-xl p-4 md:p-5 mb-5' },
+      e('div', { className: 'flex items-start justify-between gap-3 mb-1' },
+        e('h2', { className: 'text-lg font-bold text-slate-800' }, 'Reminders'),
+        e('button', { type: 'button', onClick: onClose, className: 'shrink-0 h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:bg-slate-100' }, 'Close')),
+      tabs,
+      e(ReviewRequests, { cfg: cfg }));
+  }
+
   return e('div', { className: 'bg-white border-2 border-blue-200 rounded-xl p-4 md:p-5 mb-5' },
     e('div', { className: 'flex items-start justify-between gap-3 mb-1' },
       e('div', null,
-        e('h2', { className: 'text-lg font-bold text-slate-800' }, 'Retest reminders'),
+        e('h2', { className: 'text-lg font-bold text-slate-800' }, 'Reminders'),
         e('p', { className: 'text-xs text-slate-500 mt-0.5' },
           'Each client + site\u2019s latest job. You can send to anyone with an email, whenever you like; the ones due within ',
           (data && data.daysBefore) || 7, ' days that haven\u2019t had a reminder are ticked for you.')),
       e('button', { type: 'button', onClick: onClose, className: 'shrink-0 h-9 px-3 rounded-lg text-sm font-semibold text-slate-500 hover:bg-slate-100' }, 'Close')),
+    tabs,
 
     e('div', { className: 'flex flex-wrap gap-2 mt-3' },
       [[30, 'Next 30 days'], [90, 'Next 90 days'], [365, 'Next 12 months']].map(([d, label]) => e('button', {
@@ -183,7 +200,7 @@ function RemindersPanel({ onClose }) {
             r.siteAddress && e('div', { className: 'text-xs text-slate-600 mt-0.5' }, r.siteAddress),
             e('div', { className: 'text-xs text-slate-500 mt-0.5' },
               'Due ' + formatDisplayDate(r.nextTestDate) + ' · last tested ' + formatDisplayDate(r.testDate)
-              + (r.itemCount ? ' · ' + r.itemCount + ' items' : '') + (r.certNumber ? ' · ' + r.certNumber : '')),
+              + (r.itemCount ? ' \u00b7 ' + r.itemCount + ' items' : '') + (r.estimate > 0 ? ' \u00b7 about $' + Number(r.estimate).toFixed(2) : '') + (r.certNumber ? ' \u00b7 ' + r.certNumber : '')),
             e('div', { className: 'flex flex-wrap items-center gap-1.5 mt-1.5' },
               r.email ? e('span', { className: 'text-xs text-slate-600 break-all' }, r.email)
                       : chip('bg-amber-100 text-amber-800', 'No email on file' + (r.phone ? ' \u2013 phone ' + r.phone : '')),
@@ -194,6 +211,7 @@ function RemindersPanel({ onClose }) {
               }, 'Resubscribe'),
               r.remindedAt && chip('bg-emerald-100 text-emerald-700', 'Reminded ' + reminderLocalDate(r.remindedAt)),
               r.failedAt && !r.remindedAt && chip('bg-red-100 text-red-700', 'Last send failed'),
+              r.bookedAt && chip('bg-blue-100 text-blue-700', 'Booking requested ' + reminderLocalDate(r.bookedAt)),
               can && e('button', {
                 type: 'button',
                 onClick: ev => { ev.preventDefault(); showPreview(r); },
@@ -232,4 +250,71 @@ function RemindersPanel({ onClose }) {
           e('div', { className: 'text-sm font-semibold text-slate-800 mt-0.5' }, preview.subject)),
         e('iframe', { title: 'Reminder preview', srcDoc: preview.html, sandbox: '', className: 'w-full flex-1 border-0', style: { minHeight: '60vh' } }),
         e('button', { type: 'button', onClick: () => setPreview(null), className: 'h-12 font-semibold text-sm text-slate-700 border-t border-slate-200' }, 'Close preview'))));
+}
+
+// ---------------------------------------------------------------------------
+// Review requests: jobs from the last 60 days (a day or more ago), one per
+// customer email, not asked in the last year. Ben ticks and sends.
+// ---------------------------------------------------------------------------
+function ReviewRequests({ cfg }) {
+  const e = React.createElement;
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const [picked, setPicked] = useState({});
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+
+  const load = async () => {
+    setError('');
+    try {
+      const d = await remindersCall(cfg, 'reviews');
+      setRows(d.rows || []);
+      const p = {};
+      (d.rows || []).forEach(r => { if (r.email && !r.optedOut && !r.askedAt) p[r.jobId] = true; });
+      setPicked(p);
+    } catch (err) { setError(err.message || String(err)); setRows([]); }
+  };
+  React.useEffect(() => { load(); }, []);
+
+  const send = async (only) => {
+    const ids = only ? [only.jobId] : Object.keys(picked).filter(k => picked[k]);
+    if (!ids.length) return;
+    if (!window.confirm('Ask ' + (only ? (only.clientCompany || only.clientName) : ids.length + (ids.length === 1 ? ' customer' : ' customers')) + ' for a Google review?')) return;
+    setBusy(true); setResult('');
+    try {
+      const d = await remindersCall(cfg, 'review_send', { body: { jobIds: ids } });
+      const res = d.results || [];
+      const sent = res.filter(r => r.status === 'sent').length;
+      setResult(sent + ' sent' + (res.length > sent ? ', ' + (res.length - sent) + ' not sent: ' + res.filter(r => r.status !== 'sent').map(r => (r.clientName || '') + ' (' + (r.reason || r.status) + ')').join(', ') : ''));
+      await load();
+    } catch (err) { setError(err.message || String(err)); }
+    setBusy(false);
+  };
+
+  if (rows === null) return e('div', { className: 'py-6 text-center text-sm text-slate-400' }, 'Loading\u2026');
+  const ids = Object.keys(picked).filter(k => picked[k]);
+  return e('div', null,
+    e('p', { className: 'text-xs text-slate-500 mt-3' }, 'Customers from the last 60 days. The email thanks them and links to your Google review page.'),
+    error && e('div', { className: 'my-3 text-sm bg-red-50 border border-red-200 text-red-700 rounded-lg p-3' }, error),
+    result && e('div', { className: 'my-3 text-sm bg-slate-50 border border-slate-200 rounded-lg p-3' }, result),
+    rows.length === 0 && !error && e('div', { className: 'py-6 text-center text-sm text-slate-500' }, 'No recent jobs to ask about.'),
+    e('div', { className: 'flex flex-col gap-2 mt-3' }, rows.map(r => {
+      const can = !!r.email && !r.optedOut;
+      return e('label', { key: r.jobId, className: 'flex items-start gap-3 rounded-xl border p-3 ' + (picked[r.jobId] && can ? 'border-blue-400 bg-blue-50/50' : 'border-slate-200') },
+        e('input', { type: 'checkbox', className: 'w-5 h-5 mt-0.5 shrink-0', disabled: !can, checked: !!picked[r.jobId] && can,
+          onChange: ev => setPicked(Object.assign({}, picked, { [r.jobId]: ev.target.checked })) }),
+        e('div', { className: 'flex-1 min-w-0' },
+          e('div', { className: 'font-semibold text-slate-800' }, r.clientCompany || r.clientName || 'No name'),
+          e('div', { className: 'text-xs text-slate-500' }, 'Tested ' + formatDisplayDate(r.testDate) + (r.siteAddress ? ' \u00b7 ' + r.siteAddress : '')),
+          e('div', { className: 'flex flex-wrap items-center gap-1.5 mt-1.5' },
+            e('span', { className: 'text-xs text-slate-600 break-all' }, r.email || 'No email on file'),
+            r.askedAt && e('span', { className: 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700' }, 'Asked ' + reminderLocalDate(r.askedAt)),
+            r.optedOut && e('span', { className: 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600' }, 'Unsubscribed'),
+            can && e('button', { type: 'button', disabled: busy, onClick: ev => { ev.preventDefault(); send(r); },
+              className: 'ml-auto h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-40' }, r.askedAt ? 'Ask again' : 'Ask now'))));
+    })),
+    rows.length > 0 && e('div', { className: 'sticky bottom-0 z-10 mt-4 -mx-4 md:-mx-5 -mb-4 md:-mb-5 px-4 md:px-5 py-3 bg-white border-t border-slate-200 rounded-b-xl', style: { paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' } },
+      e('button', { type: 'button', onClick: () => send(null), disabled: busy || !ids.length,
+        className: 'h-12 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm disabled:opacity-40' },
+        busy ? 'Sending\u2026' : ids.length ? 'Ask ' + ids.length + (ids.length === 1 ? ' customer' : ' customers') : 'Tick customers to ask')));
 }

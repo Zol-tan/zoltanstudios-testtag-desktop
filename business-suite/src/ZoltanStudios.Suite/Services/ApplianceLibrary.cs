@@ -20,7 +20,7 @@ public static class ApplianceLibrary
 {
     private const string Key = "ApplianceLibrary";
 
-    public static readonly string[] ItemTypes = { "standard", "power_tool", "rcd", "microwave" };
+    public static readonly string[] ItemTypes = { "standard", "power_tool", "three_phase", "rcd", "microwave" };
     public static readonly string[] Classes = { "I", "II", "III" };
 
     private static readonly JsonSerializerOptions Opts = new() { PropertyNameCaseInsensitive = true };

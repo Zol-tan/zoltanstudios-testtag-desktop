@@ -736,7 +736,7 @@ public sealed class SettingsModule : ModuleBase
 
         Group("Test & Tag",
             ("CallOut", "Call-out ($)"), ("CallOutIncludes", "Items included"),
-            ("PerItemStandard", "Standard ($)"), ("PerItemPowerTool", "Power tool ($)"),
+            ("PerItemStandard", "Standard ($)"), ("PerItemPowerTool", "Power tool ($)"), ("PerItemThreePhase", "3-phase ($)"),
             ("PerItemRcd", "RCD ($)"), ("PerItemMicrowave", "Microwave ($)"),
             ("PerItem100", "100+ items ($)"), ("PerItem200", "200+ items ($)"),
             ("IntroOfferPrice", "Intro offer ($ flat)"), ("IntroOfferItems", "Intro offer items"),

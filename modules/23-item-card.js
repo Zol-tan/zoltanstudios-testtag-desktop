@@ -47,7 +47,7 @@ function itemHasData(item) {
     (item.visualChecks && Object.keys(item.visualChecks).some(k => item.visualChecks[k])));
 }
 
-const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick }) {
+const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick, onCopy }) {
   const e = React.createElement;
   const set = patch => onUpdate(item.id, patch);
   const unused = isUnusedItem(item);
@@ -248,7 +248,14 @@ const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx,
         e(ItemFieldLabel, { htmlFor: fid("leak") }, "Leakage (mA)"),
         e("input", { id: fid("leak"), className: inputCls + " h-10 py-1", inputMode: "decimal", value: item.leakageCurrent, onChange: ev => set({ leakageCurrent: ev.target.value }) })),
       e(PartFittedSelect, { item: item, parts: parts, inputCls: inputCls + " h-10", onChange: partId => set({ partId: partId }) }),
-      e("div", { className: "col-span-2 lg:col-span-6 flex justify-end" },
+      e("div", { className: "col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2" },
+        onCopy ? e("div", { className: "inline-flex items-center gap-1.5" },
+          e("span", { className: "text-sm text-slate-600" }, "Copy \u00d7"),
+          e("input", { type: "number", inputMode: "numeric", min: 1, max: 100, defaultValue: 1, "aria-label": "Copies", id: fid("copyn"),
+            className: inputCls + " h-10 w-16 text-center" }),
+          e("button", { type: "button",
+            onClick: () => { const el = document.getElementById(fid("copyn")); onCopy(item, el ? el.value : 1); },
+            className: "h-10 px-3 rounded-lg border border-blue-300 text-blue-700 text-sm font-semibold hover:bg-blue-50" }, "Copy")) : e("span"),
         e("button", {
           type: "button",
           onClick: () => {

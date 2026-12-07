@@ -482,37 +482,37 @@
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Extension Lead (4-pin, 3P+E)",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Extension Lead (5-pin, 20 A)",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Extension Lead (5-pin, 32 A)",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Cable Reel / Drum",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Adaptor Lead (5-pin to 4-pin / single-phase)",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Portable Distribution Board / Spider Box",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
@@ -524,79 +524,79 @@
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Welder",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Air Compressor",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Concrete Mixer",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Concrete / Floor Saw",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Pump",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Industrial Heater",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Commercial Oven / Combi Oven",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Pizza Oven",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Kiln",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Lathe / Mill / Saw (workshop machine)",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Floor Scrubber / Polisher",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Pressure Washer",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
   "category": "Three-Phase (up to 32 A)",
   "name": "3-Phase Hoist / Winch",
-  "itemType": "power_tool",
+  "itemType": "three_phase",
   "equipmentClass": "I"
  },
  {
