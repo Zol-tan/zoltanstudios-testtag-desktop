@@ -7,7 +7,8 @@
 //            job_save    create/update a whole job       (admin)
 //            verify      PUBLIC - QR scan, by qr_id
 //            push        DESKTOP - token auth, upsert job
-//   quotes   list | create | update | update_status | delete  (admin)
+//   quotes   request     PUBLIC - website instant quote (multipart, model file)
+//            list | create | update | update_status | delete | file  (admin)
 //   tokens   list | create | revoke                     (admin)
 // ============================================================
 
@@ -35,6 +36,160 @@ if ($resource === 'testtag' && in_array($act, ['push', 'delete'], true)) {
 function bad_action(): void { json_error(400, 'Unknown action for this resource.'); }
 
 require_once __DIR__ . '/_testtag.php';
+
+// ------------------------------------------------------------ 3D quotes
+// Website instant-quote pricing. Must match RATES / MATERIALS in
+// /3d-quote.js. Calibrated so a 3DBenchy in PLA (~15 g, ~1 h) is $15.
+const PQ_SETUP_PER_ITEM = 12.50;
+const PQ_PER_HOUR       = 2.00;
+const PQ_PER_GRAM       = ['PLA' => 0.03, 'PETG' => 0.04, 'ABS' => 0.04, 'ASA' => 0.06];
+const PQ_DISCOUNTS      = [10 => 0.15, 5 => 0.10, 3 => 0.05];
+const PQ_MAX_FILE       = 20 * 1024 * 1024;
+const PQ_UPLOAD_DIR     = __DIR__ . '/../print_uploads';
+
+/** Columns for website requests, added on first use. */
+function pq_ensure_columns(): void
+{
+    static $done = false;
+    if ($done) return;
+    $pdo = db();
+    foreach ([
+        'file_name'  => "ALTER TABLE print_quotes ADD COLUMN file_name VARCHAR(255) NULL",
+        'file_path'  => "ALTER TABLE print_quotes ADD COLUMN file_path VARCHAR(128) NULL",
+        'req_ip'     => "ALTER TABLE print_quotes ADD COLUMN req_ip VARCHAR(45) NULL",
+        'source'     => "ALTER TABLE print_quotes ADD COLUMN source VARCHAR(20) NOT NULL DEFAULT 'admin'",
+    ] as $col => $sql) {
+        try { $pdo->query("SELECT $col FROM print_quotes LIMIT 0"); }
+        catch (PDOException $e) { $pdo->exec($sql); }
+    }
+    $done = true;
+}
+
+function pq_upload_dir(): string
+{
+    if (!is_dir(PQ_UPLOAD_DIR)) {
+        @mkdir(PQ_UPLOAD_DIR, 0755, true);
+        @file_put_contents(PQ_UPLOAD_DIR . '/.htaccess', "Require all denied\n");
+        @file_put_contents(PQ_UPLOAD_DIR . '/index.html', '');
+    }
+    return PQ_UPLOAD_DIR;
+}
+
+function pq_next_number(): string
+{
+    $seq = (int)db()->query('SELECT COUNT(*) FROM print_quotes')->fetchColumn() + 1;
+    do {
+        $qnum = 'Q-' . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
+        $chk = db()->prepare('SELECT 1 FROM print_quotes WHERE quote_number = ?');
+        $chk->execute([$qnum]); $taken = (bool)$chk->fetch(); $seq++;
+    } while ($taken);
+    return $qnum;
+}
+
+/** PUBLIC: a customer sends their model and instant quote from the website. */
+function pq_public_request(): void
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+    // Honeypot: real people never fill this hidden field.
+    if (trim((string)($_POST['website'] ?? '')) !== '') json_ok(['quoteNumber' => 'Q-0000', 'total' => 0]);
+
+    throttle('print_quote_request', 5, 3600);
+    pq_ensure_columns();
+
+    $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+    $c = db()->prepare('SELECT COUNT(*) FROM print_quotes WHERE req_ip = ? AND created_at > ?');
+    $c->execute([$ip, gmdate('Y-m-d H:i:s', time() - 3600)]);
+    if ((int)$c->fetchColumn() >= 5) json_error(429, 'Too many quote requests. Please try again later or email us.');
+
+    $name  = substr(trim((string)($_POST['customerName'] ?? '')), 0, 120);
+    $email = strtolower(substr(trim((string)($_POST['customerEmail'] ?? '')), 0, 190));
+    if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        json_error(400, 'Please enter your name and a valid email address.');
+    }
+    $phone = substr(preg_replace('/[^0-9+() \-]/', '', (string)($_POST['phone'] ?? '')), 0, 30);
+    $custNotes = substr(trim((string)($_POST['notes'] ?? '')), 0, 2000);
+
+    $material = strtoupper((string)($_POST['material'] ?? 'PLA'));
+    if (!isset(PQ_PER_GRAM[$material])) $material = 'PLA';
+    $infill = max(0, min(100, (int)($_POST['infillPercent'] ?? 25)));
+    $qty    = max(1, min(500, (int)($_POST['quantity'] ?? 1)));
+    $grams  = max(0.0, min(10000.0, (float)($_POST['weightGrams'] ?? 0)));
+    $hours  = max(0.0, min(1000.0, (float)($_POST['printHours'] ?? 0)));
+    $vol    = max(0.0, (float)($_POST['volumeCm3'] ?? 0));
+    $size   = substr(preg_replace('/[^0-9. x]/', '', (string)($_POST['sizeMm'] ?? '')), 0, 60);
+    $fits   = ($_POST['fits'] ?? '1') === '1';
+
+    // Price recalculated here - never trust the browser's number.
+    $matCost  = round($grams * PQ_PER_GRAM[$material], 2);
+    $timeCost = round($hours * PQ_PER_HOUR, 2);
+    $setup    = PQ_SETUP_PER_ITEM;
+    $disc = 0.0;
+    foreach (PQ_DISCOUNTS as $min => $d) { if ($qty >= $min) { $disc = $d; break; } }
+    $total = round(($matCost + $timeCost + $setup) * $qty * (1 - $disc), 2);
+
+    // The model file (optional: a request without one is still useful).
+    $fileName = substr(basename((string)($_POST['itemName'] ?? 'model')), 0, 200);
+    $filePath = null;
+    $f = $_FILES['model'] ?? null;
+    if (is_array($f) && ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        if ($f['error'] === UPLOAD_ERR_INI_SIZE || $f['error'] === UPLOAD_ERR_FORM_SIZE || $f['size'] > PQ_MAX_FILE) {
+            json_error(413, 'That file is too large to upload here.');
+        }
+        if ($f['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) {
+            json_error(400, 'The model file did not upload properly.');
+        }
+        $orig = basename((string)$f['name']);
+        if (!preg_match('/\.(stl|obj|3mf)$/i', $orig, $m)) json_error(400, 'Please upload an STL, OBJ or 3MF file.');
+        $ext = strtolower($m[1]);
+        $head = (string)file_get_contents($f['tmp_name'], false, null, 0, 4);
+        if ($ext === '3mf' && $head !== "PK\x03\x04") json_error(400, 'That 3MF file is not valid.');
+        $filePath = new_id() . '.' . $ext;
+        if (!move_uploaded_file($f['tmp_name'], pq_upload_dir() . '/' . $filePath)) {
+            json_error(500, 'Could not store the model file.');
+        }
+        $fileName = substr($orig, 0, 200);
+    }
+
+    $notes = "Website instant quote.\n"
+        . "Size: {$size} mm" . ($fits ? '' : ' (BIGGER THAN PRINT AREA)') . "\n"
+        . 'Volume: ' . number_format($vol, 1) . " cm3, ~" . number_format($grams, 0) . " g, ~" . number_format($hours, 1) . " h\n"
+        . ($disc > 0 ? 'Quantity discount: ' . ($disc * 100) . "%\n" : '')
+        . ($phone !== '' ? "Phone: {$phone}\n" : '')
+        . ($custNotes !== '' ? "Customer notes: {$custNotes}\n" : '');
+
+    $id = new_id();
+    $qnum = pq_next_number();
+    db()->prepare(
+        'INSERT INTO print_quotes (id,quote_number,client_id,customer_name,customer_email,item_name,
+           material,weight_grams,print_hours,infill_percent,quantity,material_cost,time_cost,
+           setup_fee,total,status,notes,created_at,last_updated,file_name,file_path,req_ip,source)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+    )->execute([
+        $id, $qnum, null, $name, $email, $fileName, $material, round($grams, 1), round($hours, 2),
+        $infill, $qty, $matCost, $timeCost, $setup, $total, 'draft', $notes, now(), now(),
+        $fileName, $filePath, $ip, 'website',
+    ]);
+
+    // Let Ben know. Mail failing must not fail the customer's request.
+    try {
+        require_once __DIR__ . '/_mail.php';
+        $site = rtrim(defined('SITE_URL') ? SITE_URL : 'https://zoltanstudios.au', '/');
+        $e = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES);
+        $body = '<p><strong>' . $e($name) . '</strong> (' . $e($email) . ($phone !== '' ? ', ' . $e($phone) : '') . ') requested a 3D print quote.</p>'
+            . '<p>' . $e($fileName) . ' &middot; ' . $e($material) . ' ' . $infill . '% infill &middot; qty ' . $qty . '<br>'
+            . $e($size) . ' mm' . ($fits ? '' : ' <strong>(bigger than print area)</strong>') . ' &middot; ~' . number_format($grams, 0) . ' g &middot; ~' . number_format($hours, 1) . ' h</p>'
+            . '<p>Website quote: <strong>$' . number_format($total, 2) . '</strong></p>'
+            . ($custNotes !== '' ? '<p>Notes: ' . nl2br($e($custNotes)) . '</p>' : '')
+            . ($filePath ? '' : '<p>No model file was attached.</p>');
+        $cta = $filePath ? $site . '/api/services.php?resource=quotes&action=file&id=' . $id : $site . '/admin.html';
+        send_mail(ADMIN_EMAIL, "3D quote request {$qnum} - {$name}",
+            email_template("New 3D quote request {$qnum}", $body, $filePath ? 'Download model (admin login)' : 'Open admin', $cta));
+    } catch (Throwable $t) {
+        error_log('[portal-api] 3D quote mail failed: ' . $t->getMessage());
+    }
+
+    json_ok(['quoteNumber' => $qnum, 'total' => $total]);
+}
 
 switch ($resource) {
 
@@ -255,7 +410,27 @@ bad_action();
         bad_action();
 
     case 'quotes':
+        if ($act === 'request') {
+            pq_public_request();
+        }
+
         require_admin();
+        pq_ensure_columns();
+
+        // Download the model a customer sent with a website request.
+        if ($act === 'file') {
+            $s = db()->prepare('SELECT file_name, file_path FROM print_quotes WHERE id = ?');
+            $s->execute([(string)field('id', '')]);
+            $r = $s->fetch();
+            $path = $r && $r['file_path'] ? pq_upload_dir() . '/' . basename((string)$r['file_path']) : '';
+            if ($path === '' || !is_file($path)) json_error(404, 'No model file for that quote.');
+            $dl = preg_replace('/[^A-Za-z0-9._ -]/', '_', (string)($r['file_name'] ?: basename($path)));
+            header('Content-Type: application/octet-stream');
+            header('Content-Disposition: attachment; filename="' . $dl . '"');
+            header('Content-Length: ' . filesize($path));
+            readfile($path);
+            exit;
+        }
 
         if ($act === 'list') {
             $rows = db()->query('SELECT * FROM print_quotes ORDER BY created_at DESC')->fetchAll();
@@ -268,6 +443,9 @@ bad_action();
                 'materialCost' => (float)$r['material_cost'], 'timeCost' => (float)$r['time_cost'],
                 'setupFee' => (float)$r['setup_fee'], 'total' => (float)$r['total'],
                 'status' => $r['status'], 'notes' => $r['notes'], 'createdAt' => iso($r['created_at']),
+                'source' => (string)($r['source'] ?? 'admin'),
+                'fileName' => $r['file_name'] ?? null,
+                'fileUrl' => !empty($r['file_path']) ? 'api/services.php?resource=quotes&action=file&id=' . $r['id'] : null,
             ], $rows));
         }
 
@@ -279,12 +457,7 @@ bad_action();
             $timeCost = round((float)field('timeCost', 0), 2);
             $setup = round((float)field('setupFee', 0), 2);
             $total = round(($matCost + $timeCost + $setup) * $qty, 2);
-            $seq = (int)db()->query('SELECT COUNT(*) FROM print_quotes')->fetchColumn() + 1;
-            do {
-                $qnum = 'Q-' . str_pad((string)$seq, 4, '0', STR_PAD_LEFT);
-                $chk = db()->prepare('SELECT 1 FROM print_quotes WHERE quote_number = ?');
-                $chk->execute([$qnum]); $taken = (bool)$chk->fetch(); $seq++;
-            } while ($taken);
+            $qnum = pq_next_number();
             $id = new_id();
             db()->prepare(
                 'INSERT INTO print_quotes (id,quote_number,client_id,customer_name,customer_email,item_name,
@@ -345,6 +518,10 @@ bad_action();
 
         if ($act === 'delete') {
             require_csrf();
+            $s = db()->prepare('SELECT file_path FROM print_quotes WHERE id = ?');
+            $s->execute([(string)field('id', '')]);
+            $fp = (string)($s->fetchColumn() ?: '');
+            if ($fp !== '') @unlink(pq_upload_dir() . '/' . basename($fp));
             db()->prepare('DELETE FROM print_quotes WHERE id = ?')->execute([(string)field('id', '')]);
             json_ok(null);
         }

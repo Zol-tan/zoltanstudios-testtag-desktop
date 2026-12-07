@@ -35,6 +35,31 @@ function bad_action(): void
     json_error(400, 'Unknown action for this resource.');
 }
 
+/**
+ * One-off, self-applying migration: lets an invoice bill any customer by
+ * name/email/company, with or without a portal account. Runs once - after
+ * the columns exist it is a single cheap SHOW COLUMNS.
+ */
+function ensure_invoice_billto(): void
+{
+    $has = db()->query("SHOW COLUMNS FROM invoices LIKE 'bill_to_name'")->fetch();
+    if ($has) {
+        return;
+    }
+    db()->exec('SET FOREIGN_KEY_CHECKS = 0');
+    try {
+        db()->exec(
+            'ALTER TABLE invoices
+               MODIFY user_id CHAR(20) NULL DEFAULT NULL,
+               ADD COLUMN bill_to_name VARCHAR(200) NULL DEFAULT NULL AFTER user_id,
+               ADD COLUMN bill_to_email VARCHAR(255) NULL DEFAULT NULL AFTER bill_to_name,
+               ADD COLUMN bill_to_company VARCHAR(200) NULL DEFAULT NULL AFTER bill_to_email'
+        );
+    } finally {
+        db()->exec('SET FOREIGN_KEY_CHECKS = 1');
+    }
+}
+
 switch ($resource) {
 
     // ========================================================
@@ -346,6 +371,8 @@ switch ($resource) {
 
     // ========================================================
     case 'invoices':
+        ensure_invoice_billto();
+
         if ($act === 'list') {
             if ($isAdmin) {
                 $rows = db()->query('SELECT * FROM invoices ORDER BY created_at DESC')->fetchAll();
@@ -358,6 +385,9 @@ switch ($resource) {
                 'id'            => $r['id'],
                 'invoiceNumber' => $r['invoice_number'],
                 'userId'        => $r['user_id'],
+                'billToName'    => $r['bill_to_name'] ?? null,
+                'billToEmail'   => $r['bill_to_email'] ?? null,
+                'billToCompany' => $r['bill_to_company'] ?? null,
                 'projectId'     => $r['project_id'],
                 'issueDate'     => $r['issue_date'],
                 'dueDate'       => $r['due_date'],
@@ -373,7 +403,27 @@ switch ($resource) {
         if ($act === 'create') {
             require_csrf();
             require_admin();
-            $f = require_fields(['userId', 'dueDate']);
+            $f = require_fields(['dueDate']);
+
+            // Bill to a portal account, OR to any customer typed in by name.
+            $userId        = trim((string)field('userId', ''));
+            $billToName    = trim((string)field('billToName', ''));
+            $billToEmail   = trim((string)field('billToEmail', ''));
+            $billToCompany = trim((string)field('billToCompany', ''));
+            if ($userId === '' && $billToName === '') {
+                json_error(400, 'Pick a client account or enter a customer name.');
+            }
+            if ($userId !== '') {
+                $chkUser = db()->prepare('SELECT 1 FROM users WHERE id = ?');
+                $chkUser->execute([$userId]);
+                if (!$chkUser->fetch()) {
+                    json_error(404, 'That client account no longer exists.');
+                }
+            }
+            if ($billToEmail !== '' && !filter_var($billToEmail, FILTER_VALIDATE_EMAIL)) {
+                json_error(400, 'Customer email does not look valid.');
+            }
+
             $items = field('items', []);
 
             // Simple form: a description and a flat amount. Convert it to a
@@ -419,12 +469,15 @@ switch ($resource) {
             try {
                 db()->prepare(
                     'INSERT INTO invoices
-                     (id,invoice_number,user_id,project_id,issue_date,due_date,payment_terms,items,notes,total,status,created_at)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
+                     (id,invoice_number,user_id,bill_to_name,bill_to_email,bill_to_company,project_id,issue_date,due_date,payment_terms,items,notes,total,status,created_at)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
                 )->execute([
                     $id,
                     $invoiceNumber,
-                    (string)$f['userId'],
+                    $userId !== '' ? $userId : null,
+                    $billToName !== '' ? $billToName : null,
+                    $billToEmail !== '' ? $billToEmail : null,
+                    $billToCompany !== '' ? $billToCompany : null,
                     field('projectId') ?: null,
                     (string)field('issueDate', gmdate('Y-m-d')),
                     (string)$f['dueDate'],
