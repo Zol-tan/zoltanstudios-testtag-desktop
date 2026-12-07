@@ -92,17 +92,35 @@ switch (action()) {
                 } else {
                     $sites[$siteKey]['items'][$key]['history'][] = $hist;
                 }
+                if ($res === 'fail') $sites[$siteKey]['items'][$key]['failCount'] = ($sites[$siteKey]['items'][$key]['failCount'] ?? 0) + 1;
             }
         }
         $out = [];
+        $today = gmdate('Y-m-d', time() + 11 * 3600);   // Melbourne, near enough for a due flag
+        $soon = gmdate('Y-m-d', time() + 11 * 3600 + 30 * 86400);
+        $tot = ['sites' => 0, 'items' => 0, 'fail' => 0, 'replace' => 0, 'overdue' => 0, 'nextDue' => ''];
         foreach ($sites as $site) {
             $items = array_values($site['items']);
             usort($items, function ($a, $b) { return strnatcasecmp($a['tag'], $b['tag']); });
+            foreach ($items as &$i) {
+                $i['failCount'] = (int)($i['failCount'] ?? 0);
+                // Failed on two or more visits: worth replacing rather than repairing again.
+                $i['replace'] = $i['failCount'] >= 2;
+            }
+            unset($i);
             $site['items'] = $items;
-            $site['counts'] = ['total' => count($items), 'fail' => count(array_filter($items, function ($i) { return $i['result'] === 'fail'; }))];
+            $n = (string)$site['nextTestDate'];
+            $site['status'] = $n === '' ? 'unknown' : ($n < $today ? 'overdue' : ($n <= $soon ? 'due_soon' : 'ok'));
+            $site['counts'] = ['total' => count($items),
+                               'fail' => count(array_filter($items, function ($i) { return $i['result'] === 'fail'; })),
+                               'replace' => count(array_filter($items, function ($i) { return $i['replace']; }))];
+            $tot['sites']++; $tot['items'] += $site['counts']['total']; $tot['fail'] += $site['counts']['fail'];
+            $tot['replace'] += $site['counts']['replace'];
+            if ($site['status'] === 'overdue') $tot['overdue']++;
+            if ($n !== '' && ($tot['nextDue'] === '' || $n < $tot['nextDue'])) $tot['nextDue'] = $n;
             $out[] = $site;
         }
-        json_ok(['sites' => $out, 'certificates' => $certs]);
+        json_ok(['summary' => $tot, 'sites' => $out, 'certificates' => $certs]);
         break;
     }
 

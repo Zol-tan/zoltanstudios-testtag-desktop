@@ -11,6 +11,7 @@
 
 function failedItemGroups(jobs) {
   const latest = {};   // key -> { item, job }
+  const fails = {};    // key -> how many visits it failed on (replace-it advice)
   const siteOf = j => String(j.siteAddress || "").trim().toLowerCase().replace(/\s+/g, " ");
   (jobs || []).forEach(job => {
     (job.items || []).forEach(it => {
@@ -18,6 +19,7 @@ function failedItemGroups(jobs) {
       const id = normTag(it.assetId) || normTag(it.qrId);   // the label first: old jobs re-issued QR ids
       if (!id) return;
       const key = siteOf(job) + "|" + id;
+      if (itemStatus(it) === "fail" || it.overallResult === "fail") fails[key] = (fails[key] || 0) + 1;
       const prev = latest[key];
       if (!prev || String(job.testDate || "") > String(prev.job.testDate || "")) latest[key] = { item: it, job: job };
     });
@@ -32,7 +34,9 @@ function failedItemGroups(jobs) {
     const { item, job } = latest[k];
     const failed = itemStatus(item) === "fail" || item.overallResult === "fail" || item.removedFromService;
     if (!failed) return;
-    (groups[job.id] = groups[job.id] || { job: job, items: [] }).items.push(item);
+    const g = (groups[job.id] = groups[job.id] || { job: job, items: [], failCounts: {} });
+    g.items.push(item);
+    g.failCounts[item.id] = fails[k] || 1;
   });
   return Object.keys(groups).map(k => groups[k])
     .sort((a, b) => String(b.job.testDate || "").localeCompare(String(a.job.testDate || "")));
@@ -68,6 +72,12 @@ function RepairQuoteEditor({ group, parts, onDone }) {
     return Object.assign({}, l, { part: p ? p.name : "", partPrice: p ? Number(p.sell) || 0 : 0, labourNum: Math.max(0, Number(l.labour) || 0) });
   });
   const total = priced.reduce((s, l) => s + l.partPrice + l.labourNum, 0);
+  // Photos taken on the ticked items go with the quote (up to 6).
+  const quotePhotos = [];
+  priced.forEach(l => (job.attachments || []).forEach(a => {
+    if (a.itemId === l.id && a.kind !== "signature" && /^data:image\/jpeg/.test(a.dataUrl || "") && quotePhotos.length < 6)
+      quotePhotos.push({ name: (l.tag || l.description || "item"), dataUrl: a.dataUrl });
+  }));
   const set = (id, patch) => setLines(lines.map(l => l.id === id ? Object.assign({}, l, patch) : l));
 
   const asText = () => {
@@ -87,6 +97,7 @@ function RepairQuoteEditor({ group, parts, onDone }) {
       await remindersCall(cfg, "repair_quote", { body: {
         jobId: job.serverId || job.id, to: to.trim(), note: note,
         lines: priced.map(l => ({ tag: l.tag, description: l.description, fault: l.fault, part: l.part, partPrice: l.partPrice, labour: l.labourNum })),
+        photos: quotePhotos,
       } });
       setMsg("Sent to " + to.trim());
       setTimeout(onDone, 1200);
@@ -122,6 +133,9 @@ function RepairQuoteEditor({ group, parts, onDone }) {
     e("input", { type: "email", inputMode: "email", className: fieldCls + " w-full", value: to, onChange: ev => setTo(ev.target.value), placeholder: "customer@email" }),
     e("label", { className: "block text-xs font-semibold text-slate-600 mt-3 mb-1" }, "Note (optional)"),
     e("textarea", { className: "w-full min-h-[64px] p-2 rounded-lg border border-slate-300 text-sm", value: note, onChange: ev => setNote(ev.target.value), placeholder: "e.g. Can do these on the day of your next test." }),
+    quotePhotos.length > 0 && e("div", { className: "flex items-center gap-2 mt-3 text-xs text-slate-600" },
+      quotePhotos.slice(0, 4).map((p, i) => e("img", { key: i, src: p.dataUrl, alt: "", className: "w-10 h-10 object-cover rounded border border-slate-200" })),
+      quotePhotos.length + " photo" + (quotePhotos.length === 1 ? "" : "s") + " will be attached"),
     e("div", { className: "flex flex-wrap gap-2 mt-3" },
       e("button", { type: "button", onClick: send, disabled: busy || !REMINDER_EMAIL_RE.test(to.trim()),
         className: "h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-40" }, busy ? "Sending…" : "Email quote"),
@@ -155,6 +169,8 @@ function FailedItemsPanel({ jobs, onClose }) {
         e("div", { className: "flex-1 min-w-0" },
           e("div", { className: "text-slate-800" }, it.description || "No description"),
           (it.faultDescription || it.removedFromService) && e("div", { className: "text-xs text-red-700" },
-            [it.faultDescription && "Fault: " + it.faultDescription, it.removedFromService && "Removed from service"].filter(Boolean).join(" · "))))),
+            [it.faultDescription && "Fault: " + it.faultDescription, it.removedFromService && "Removed from service"].filter(Boolean).join(" · ")),
+          (g.failCounts || {})[it.id] >= 2 && e("div", { className: "text-xs font-semibold text-amber-800" },
+            "Failed " + g.failCounts[it.id] + " times - suggest replacing rather than repairing")))),
       quoting === g.job.id && e(RepairQuoteEditor, { group: g, parts: parts, onDone: () => setQuoting(null) }))));
 }

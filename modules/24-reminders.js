@@ -14,7 +14,7 @@ async function remindersCall(cfg, action, opts) {
   const base = (cfg.url || '').replace(/\/+$/, '');
   if (!base) throw new Error('No server configured.');
   const qs = new URLSearchParams(Object.assign({ action: action }, opts.query || {})).toString();
-  const url = base + '/api/reminders.php?' + qs;
+  const url = base + '/api/' + (opts.api || 'reminders.php') + '?' + qs;
   const body = opts.body;
   const go = async (useSession) => {
     const headers = body ? { 'Content-Type': 'application/json' } : {};

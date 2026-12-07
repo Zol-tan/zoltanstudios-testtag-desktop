@@ -160,12 +160,16 @@ function TestTagRecordsApp() {
     setActiveJobId(id);
     setView("form");
   };
-  const createJob = async () => {
+  // prefill: fields for the new job (from a booking). openId: open an existing job instead.
+  const createJob = async (prefill, openId) => {
+    if (openId) { openJob(openId); return; }
+    const pre = prefill && typeof prefill === "object" && !prefill.nativeEvent && !prefill.target ? prefill : null;
     const registry = await loadCertRegistry();
     const updatedRegistry = markExpiredEntries(registry, jobs);
     const certNumber = generateCertNumber(updatedRegistry);
     const job = {
       ...blankJob(),
+      ...(pre || {}),
       certNumber
     };
     const newRegistry = await registerCertNumber(certNumber, job.id);
@@ -324,7 +328,8 @@ function TestTagRecordsApp() {
     onDisconnectFolder: handleDisconnectFolder,
     onRefreshFolder: handleRefreshFromFolder,
     certRegistry: certRegistry,
-    onOpenParts: () => setView("parts")
+    onOpenParts: () => setView("parts"),
+    onCreateFrom: createJob
   }), view === "parts" && /*#__PURE__*/React.createElement(PartsView, {
     onBack: () => setView("list")
   }), view === "form" && activeJob && /*#__PURE__*/React.createElement(JobFormView, {

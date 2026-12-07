@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Your quote - ZoltanStudios</title>
+<meta name="description" content="Your test and tag quote from ZoltanStudios.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1A2B47">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:#F8F9FB;color:#1A2B47;
+       padding:calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}
+  .card{max-width:520px;margin:0 auto;background:#fff;border:1px solid #DDE3ED;border-radius:14px;padding:22px}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+  .logo{width:36px;height:36px;border-radius:9px;background:linear-gradient(135deg,#3b82f6,#8b5cf6);display:flex;align-items:center;justify-content:center;font-weight:900;color:#fff}
+  .brand b{font-size:15px}.brand span{display:block;font-size:12px;color:#6B7794}
+  h1{font-size:21px;margin:0 0 6px}
+  p.lead{margin:0 0 16px;color:#475569;font-size:15px;line-height:1.5}
+  .last{background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.6;margin-bottom:18px}
+  label{display:block;font-size:13px;font-weight:600;margin:14px 0 5px}
+  input,select,textarea{width:100%;font:inherit;font-size:16px;padding:11px 12px;border:1px solid #CBD5E1;border-radius:9px;background:#fff;color:#1A2B47}
+  textarea{min-height:84px;resize:vertical}
+  .row{display:flex;gap:10px}.row>div{flex:1;min-width:0}
+  .hint{font-size:12px;color:#6B7794;margin-top:4px}
+  button{width:100%;margin-top:20px;padding:15px;border:0;border-radius:11px;background:#2563eb;color:#fff;font:inherit;font-size:16px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.6}
+  .err{color:#b91c1c;font-size:14px;margin-top:12px;min-height:18px}
+  .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+  .done{text-align:center;padding:20px 4px}.done .tick{font-size:44px}
+  .foot{max-width:520px;margin:14px auto 0;font-size:12px;color:#6B7794;text-align:center;line-height:1.6}
+  a{color:#2563eb}
+.svc{border:0;padding:0;margin:14px 0 0}.svc legend{font-weight:600;font-size:14px;margin-bottom:6px;padding:0}
+.svc label{display:flex;align-items:center;gap:10px;font-weight:500;margin:0;padding:10px 12px;border:1px solid #D8DEEA;border-radius:10px;margin-top:6px;min-height:44px}
+.svc input{width:20px;height:20px;margin:0;flex:none}.svc small{margin-left:auto;color:#6B7794;font-size:12px;text-align:right}
+.est{margin-top:8px;font-size:14px;color:#1F3A8A;background:#EEF3FF;border-radius:10px;padding:10px 12px}
+.back{display:block;text-align:center;margin-top:14px;font-size:14px;color:#6B7794}
+
+  table{width:100%;border-collapse:collapse;font-size:14px;margin:4px 0 6px}
+  td{padding:9px 4px;border-bottom:1px solid #E3E8F0;vertical-align:top}
+  td.n{text-align:right;white-space:nowrap}
+  tr.tot td{border:0;font-weight:700;font-size:16px;padding-top:12px}
+  .sub{font-size:12px;color:#6B7794}
+  .btns{display:flex;gap:10px}.btns button{margin-top:16px}
+  button.ghost{background:#fff;color:#475569;border:1px solid #CBD5E1}
+  .state{border-radius:10px;padding:12px 14px;font-size:14px;margin:14px 0 0}
+  .ok{background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46}.no{background:#F1F5F9;border:1px solid #CBD5E1;color:#334155}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand"><div class="logo">Z</div><div><b>ZoltanStudios</b><span>Test and tag, Melbourne</span></div></div>
+  <div id="view"><p class="lead">Loading your quote&hellip;</p></div>
+</div>
+<div class="foot">Questions? Call <a href="tel:0411866761">0411 866 761</a> or email <a href="mailto:zoltan@zoltanstudios.au">zoltan@zoltanstudios.au</a><br>ZoltanStudios &middot; ABN 56 246 826 225 &middot; No GST charged</div>
+<script>
+(function () {
+  var API = 'api/reminders.php';
+  var Q = new URLSearchParams(location.search).get('q') || '';
+  var view = document.getElementById('view');
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(v) { return '$' + Number(v || 0).toFixed(2); }
+  function qty(v) { return String(Math.round(Number(v) * 100) / 100); }
+  function fail(msg) { view.innerHTML = '<h1>Quote not found</h1><p class="lead">' + esc(msg) + '</p>'; }
+  function render(q) {
+    var rows = q.lines.map(function (l) {
+      return '<tr><td>' + esc(l.label) + '<div class="sub">' + qty(l.qty) + ' &times; ' + money(l.price) + '</div></td><td class="n">' + money(l.amount) + '</td></tr>';
+    }).join('');
+    var who = q.company || q.name;
+    var html = '<h1>Your test and tag quote</h1>' +
+      '<p class="lead">' + (who ? 'For ' + esc(who) + '. ' : '') + (q.site ? 'Site: ' + esc(q.site) + '. ' : '') + 'Sent ' + esc(q.sentAt) + '.</p>' +
+      '<table>' + rows + '<tr class="tot"><td>Total</td><td class="n">' + money(q.total) + '</td></tr></table>' +
+      '<div class="sub">No GST is charged. The final price is based on the items actually tested on the day.</div>' +
+      (q.note ? '<p class="lead" style="margin-top:14px">' + esc(q.note).replace(/\n/g, '<br>') + '</p>' : '');
+    if (q.status === 'accepted') html += '<div class="state ok">&#10004; You accepted this quote. We\'ll be in touch to lock in a day.</div>';
+    else if (q.status === 'declined') html += '<div class="state no">You declined this quote. Changed your mind? Call ' + esc(q.phone) + '.</div>';
+    else if (q.expired) html += '<div class="state no">This quote has expired. Call ' + esc(q.phone) + ' for an updated one.</div>';
+    else html += '<label for="msg">Anything to add? <span style="font-weight:400;color:#6B7794">(optional)</span></label>' +
+      '<textarea id="msg" placeholder="e.g. Best days for us are Tuesdays."></textarea>' +
+      '<div class="btns"><button type="button" id="yes">Accept quote</button><button type="button" class="ghost" id="no" style="max-width:38%">Decline</button></div>' +
+      '<div class="err" id="err" role="alert"></div>';
+    view.innerHTML = html;
+    var yes = document.getElementById('yes');
+    if (yes) {
+      yes.onclick = function () { respond('accept'); };
+      document.getElementById('no').onclick = function () { if (confirm('Decline this quote?')) respond('decline'); };
+    }
+  }
+  function respond(decision) {
+    var b1 = document.getElementById('yes'), b2 = document.getElementById('no');
+    b1.disabled = b2.disabled = true;
+    fetch(API + '?action=quote_respond', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ q: Q, decision: decision, message: document.getElementById('msg').value }) })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) throw new Error((d && d.error) || 'Something went wrong. Please call 0411 866 761.');
+        load();
+      })
+      .catch(function (e) { document.getElementById('err').textContent = e.message; b1.disabled = b2.disabled = false; });
+  }
+  function load() {
+    if (!/^[a-f0-9]{32}$/.test(Q)) return fail('This link is incomplete. Please use the link in your email, or call 0411 866 761.');
+    fetch(API + '?action=quote_info&q=' + encodeURIComponent(Q), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (!d || !d.ok) throw new Error((d && d.error) || 'Quote not found.'); render(d.data); })
+      .catch(function (e) { fail(e.message); });
+  }
+  load();
+})();
+</script>
+</body>
+</html>

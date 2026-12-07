@@ -2817,6 +2817,8 @@ async function emailDocumentToClient(job, opts) {
     siteAddress: job.siteAddress || "",
     nextTestDue: formatDisplayDate(addMonths(job.testDate, job.retestMonths)) || "",
     message: (opts && opts.message) || "",
+    paperwork: !!(opts && opts.paperwork),
+    summary: (opts && opts.summary) || null,
   };
 
   const post = async (headers) => {
@@ -3833,7 +3835,9 @@ function duplicateTags(items) {
 // so the tester signs once rather than on every certificate.
 function SignaturePad({
   value,
-  onChange
+  onChange,
+  height,
+  hint
 }) {
   var ref = React.useRef(null);
   var d = React.useState(false);
@@ -3912,7 +3916,7 @@ function SignaturePad({
     style: {
       display: 'block',
       width: '100%',
-      height: '110px',
+      height: (height || 110) + 'px',
       touchAction: 'none',
       cursor: 'crosshair'
     },
@@ -3925,7 +3929,7 @@ function SignaturePad({
     className: "flex items-center justify-between mt-1"
   }, /*#__PURE__*/React.createElement("span", {
     className: "text-xs text-slate-400"
-  }, value ? 'Signature saved' : 'Draw your signature above'), /*#__PURE__*/React.createElement("button", {
+  }, value ? 'Signature saved' : (hint || 'Draw your signature above')), /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: clear,
     className: "text-xs text-slate-500 hover:text-slate-700 underline"
@@ -4315,7 +4319,8 @@ function JobListView({
   onDisconnectFolder,
   onRefreshFolder,
   certRegistry,
-  onOpenParts
+  onOpenParts,
+  onCreateFrom
 }) {
   const [query, setQuery] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -4335,6 +4340,14 @@ function JobListView({
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   const [showFailed, setShowFailed] = useState(false);
+  const [showBookings, setShowBookings] = useState(() => { try { return window.location.hash === '#bookings'; } catch (e) { return false; } });
+  const [showBusiness, setShowBusiness] = useState(false);
+  const [bookingCount, setBookingCount] = useState(0);
+  React.useEffect(() => {
+    const c = loadServerConfig();
+    if (!(c.token || c.session)) return;
+    remindersCall(c, 'bookings').then(d => setBookingCount((d.rows || []).filter(b => ['pending', 'quoted', 'accepted'].indexOf(b.status) >= 0).length)).catch(() => {});
+  }, []);
   const failedCount = useMemo(() => failedItemGroups(jobs).reduce((s, g) => s + g.items.length, 0), [jobs]);
   const closeReminders = () => {
     setShowReminders(false);
@@ -4534,11 +4547,21 @@ function JobListView({
     onChange: e => setQuery(e.target.value),
     placeholder: "Search by client, company, or site address...",
     className: `${inputCls} pl-9`
-  })), /*#__PURE__*/React.createElement(CalibrationBanner, null), showFailed && /*#__PURE__*/React.createElement(FailedItemsPanel, {
+  })), /*#__PURE__*/React.createElement(CalibrationBanner, null), React.createElement(BackupBanner, {
+    jobs: jobs
+  }), showFailed && /*#__PURE__*/React.createElement(FailedItemsPanel, {
     jobs: jobs,
     onClose: function () {
       setShowFailed(false);
     }
+  }), showBookings && React.createElement(BookingsPanel, {
+    jobs: jobs,
+    onClose: function () { setShowBookings(false); },
+    onCount: setBookingCount,
+    onCreateJob: onCreateFrom
+  }), showBusiness && React.createElement(BusinessPanel, {
+    jobs: jobs,
+    onClose: function () { setShowBusiness(false); }
   }), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
     onClose: closeReminders
   }), (function () {
@@ -4562,7 +4585,15 @@ function JobListView({
       setShowReminders(!showReminders);
     },
     className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showReminders ? 'bg-blue-600 text-white border-blue-600' : 'border-blue-300 text-blue-700 hover:bg-blue-50')
-  }, "\u2709 Reminders"), failedCount > 0 && /*#__PURE__*/React.createElement("button", {
+  }, "\u2709 Reminders"), (serverCfg.token || serverCfg.session) && React.createElement("button", {
+    type: "button",
+    onClick: function () { setShowBookings(!showBookings); },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showBookings ? 'bg-emerald-600 text-white border-emerald-600' : bookingCount ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50')
+  }, "\ud83d\udcc5 Bookings" + (bookingCount ? " (" + bookingCount + ")" : "")), React.createElement("button", {
+    type: "button",
+    onClick: function () { setShowBusiness(!showBusiness); },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showBusiness ? 'bg-slate-800 text-white border-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50')
+  }, "\ud83d\udcca Business"), failedCount > 0 && /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: function () {
       setShowFailed(!showFailed);
@@ -4588,15 +4619,7 @@ function JobListView({
     title: 'Download a backup of every job, certificate number and setting',
     onClick: function () {
       try {
-        var data = buildBackup(jobs);
-        var json = JSON.stringify(data, null, 2);
-        var name = 'testtag-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-        if (isDesktopShell()) {
-          var esc = json.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-          openHtmlInWindow('<title>' + name + '</title>' + '<div style="font:13px/1.5 -apple-system,Segoe UI,Arial,sans-serif;padding:16px">' + '<p style="margin:0 0 10px"><strong>' + data.counts.jobs + ' jobs.</strong> ' + 'Select all (Ctrl+A), copy, and save into a file named <code>' + name + '</code>.</p>' + '<textarea style="width:100%;height:70vh;font:12px monospace">' + esc + '</textarea></div>', name);
-        } else {
-          downloadSingleFile(json, name, 'application/json');
-        }
+        downloadBackupNow(jobs);
       } catch (e) {
         alert('Backup failed: ' + e.message);
       }
@@ -6615,7 +6638,7 @@ function itemHasData(item) {
     (item.visualChecks && Object.keys(item.visualChecks).some(k => item.visualChecks[k])));
 }
 
-const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick, onCopy }) {
+const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick, onCopy, photos, onAddPhoto, onRemovePhoto }) {
   const e = React.createElement;
   const set = patch => onUpdate(item.id, patch);
   const unused = isUnusedItem(item);
@@ -6757,6 +6780,7 @@ const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx,
 
     // ---- guided checks (visual checklist, tips, fail handling) -------------
     e(ItemChecksRow, { item: item, job: jobCtx, parts: parts, inputCls: inputCls, onChange: set }),
+    e(ItemPhotos, { item: item, photos: photos, onAddPhoto: onAddPhoto, onRemovePhoto: onRemovePhoto, always: !!item._expanded }),
 
     // ---- RCD trip test -------------------------------------------------------
     item.rcdTripTestEnabled && e("div", { className: "mt-3 bg-blue-50/60 border border-blue-200 rounded-lg p-3" },
@@ -6906,7 +6930,7 @@ async function remindersCall(cfg, action, opts) {
   const base = (cfg.url || '').replace(/\/+$/, '');
   if (!base) throw new Error('No server configured.');
   const qs = new URLSearchParams(Object.assign({ action: action }, opts.query || {})).toString();
-  const url = base + '/api/reminders.php?' + qs;
+  const url = base + '/api/' + (opts.api || 'reminders.php') + '?' + qs;
   const body = opts.body;
   const go = async (useSession) => {
     const headers = body ? { 'Content-Type': 'application/json' } : {};
@@ -7629,6 +7653,7 @@ function TagScanModal({ jobs, job, onAdd, onClose }) {
 
 function failedItemGroups(jobs) {
   const latest = {};   // key -> { item, job }
+  const fails = {};    // key -> how many visits it failed on (replace-it advice)
   const siteOf = j => String(j.siteAddress || "").trim().toLowerCase().replace(/\s+/g, " ");
   (jobs || []).forEach(job => {
     (job.items || []).forEach(it => {
@@ -7636,6 +7661,7 @@ function failedItemGroups(jobs) {
       const id = normTag(it.assetId) || normTag(it.qrId);   // the label first: old jobs re-issued QR ids
       if (!id) return;
       const key = siteOf(job) + "|" + id;
+      if (itemStatus(it) === "fail" || it.overallResult === "fail") fails[key] = (fails[key] || 0) + 1;
       const prev = latest[key];
       if (!prev || String(job.testDate || "") > String(prev.job.testDate || "")) latest[key] = { item: it, job: job };
     });
@@ -7650,7 +7676,9 @@ function failedItemGroups(jobs) {
     const { item, job } = latest[k];
     const failed = itemStatus(item) === "fail" || item.overallResult === "fail" || item.removedFromService;
     if (!failed) return;
-    (groups[job.id] = groups[job.id] || { job: job, items: [] }).items.push(item);
+    const g = (groups[job.id] = groups[job.id] || { job: job, items: [], failCounts: {} });
+    g.items.push(item);
+    g.failCounts[item.id] = fails[k] || 1;
   });
   return Object.keys(groups).map(k => groups[k])
     .sort((a, b) => String(b.job.testDate || "").localeCompare(String(a.job.testDate || "")));
@@ -7686,6 +7714,12 @@ function RepairQuoteEditor({ group, parts, onDone }) {
     return Object.assign({}, l, { part: p ? p.name : "", partPrice: p ? Number(p.sell) || 0 : 0, labourNum: Math.max(0, Number(l.labour) || 0) });
   });
   const total = priced.reduce((s, l) => s + l.partPrice + l.labourNum, 0);
+  // Photos taken on the ticked items go with the quote (up to 6).
+  const quotePhotos = [];
+  priced.forEach(l => (job.attachments || []).forEach(a => {
+    if (a.itemId === l.id && a.kind !== "signature" && /^data:image\/jpeg/.test(a.dataUrl || "") && quotePhotos.length < 6)
+      quotePhotos.push({ name: (l.tag || l.description || "item"), dataUrl: a.dataUrl });
+  }));
   const set = (id, patch) => setLines(lines.map(l => l.id === id ? Object.assign({}, l, patch) : l));
 
   const asText = () => {
@@ -7705,6 +7739,7 @@ function RepairQuoteEditor({ group, parts, onDone }) {
       await remindersCall(cfg, "repair_quote", { body: {
         jobId: job.serverId || job.id, to: to.trim(), note: note,
         lines: priced.map(l => ({ tag: l.tag, description: l.description, fault: l.fault, part: l.part, partPrice: l.partPrice, labour: l.labourNum })),
+        photos: quotePhotos,
       } });
       setMsg("Sent to " + to.trim());
       setTimeout(onDone, 1200);
@@ -7740,6 +7775,9 @@ function RepairQuoteEditor({ group, parts, onDone }) {
     e("input", { type: "email", inputMode: "email", className: fieldCls + " w-full", value: to, onChange: ev => setTo(ev.target.value), placeholder: "customer@email" }),
     e("label", { className: "block text-xs font-semibold text-slate-600 mt-3 mb-1" }, "Note (optional)"),
     e("textarea", { className: "w-full min-h-[64px] p-2 rounded-lg border border-slate-300 text-sm", value: note, onChange: ev => setNote(ev.target.value), placeholder: "e.g. Can do these on the day of your next test." }),
+    quotePhotos.length > 0 && e("div", { className: "flex items-center gap-2 mt-3 text-xs text-slate-600" },
+      quotePhotos.slice(0, 4).map((p, i) => e("img", { key: i, src: p.dataUrl, alt: "", className: "w-10 h-10 object-cover rounded border border-slate-200" })),
+      quotePhotos.length + " photo" + (quotePhotos.length === 1 ? "" : "s") + " will be attached"),
     e("div", { className: "flex flex-wrap gap-2 mt-3" },
       e("button", { type: "button", onClick: send, disabled: busy || !REMINDER_EMAIL_RE.test(to.trim()),
         className: "h-11 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-40" }, busy ? "Sending…" : "Email quote"),
@@ -7773,8 +7811,622 @@ function FailedItemsPanel({ jobs, onClose }) {
         e("div", { className: "flex-1 min-w-0" },
           e("div", { className: "text-slate-800" }, it.description || "No description"),
           (it.faultDescription || it.removedFromService) && e("div", { className: "text-xs text-red-700" },
-            [it.faultDescription && "Fault: " + it.faultDescription, it.removedFromService && "Removed from service"].filter(Boolean).join(" · "))))),
+            [it.faultDescription && "Fault: " + it.faultDescription, it.removedFromService && "Removed from service"].filter(Boolean).join(" · ")),
+          (g.failCounts || {})[it.id] >= 2 && e("div", { className: "text-xs font-semibold text-amber-800" },
+            "Failed " + g.failCounts[it.id] + " times - suggest replacing rather than repairing")))),
       quoting === g.job.id && e(RepairQuoteEditor, { group: g, parts: parts, onDone: () => setQuoting(null) }))));
+}
+
+// ======================================================================
+// 28-field.js
+// On-site extras for working from a phone: photos on items (they go on the
+// certificate and the repair quote), the customer signing off on the phone,
+// and the paperwork pack attached to certificate emails.
+// ======================================================================
+
+// Shrinks a camera photo to something a job can carry: longest side
+// maxSide px, JPEG. Phone photos are 3-5 MB; this makes them ~100-200 KB.
+function compressImage(file, maxSide, quality) {
+  maxSide = maxSide || 1280; quality = quality || 0.72;
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var s = Math.min(1, maxSide / Math.max(img.width, img.height));
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * s));
+      c.height = Math.max(1, Math.round(img.height * s));
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("That photo couldn't be opened.")); };
+    img.src = url;
+  });
+}
+
+function itemPhotoNote(item) {
+  return [item.assetId ? 'Tag ' + item.assetId : '', item.description || '',
+          item.faultDescription ? '- ' + item.faultDescription : ''].filter(Boolean).join(' ');
+}
+
+// Photos for one item. Shown on failed items, or any item that has photos.
+function ItemPhotos({ item, photos, onAddPhoto, onRemovePhoto, always }) {
+  const e = React.createElement;
+  const [busy, setBusy] = useState(false);
+  const inputRef = React.useRef(null);
+  const failed = itemStatus(item) === 'fail' || item.overallResult === 'fail' || item.removedFromService;
+  if (!onAddPhoto || (!always && !failed && !(photos && photos.length))) return null;
+  const pick = function (ev) {
+    const files = Array.prototype.slice.call(ev.target.files || []).slice(0, 4);
+    ev.target.value = '';
+    if (!files.length) return;
+    setBusy(true);
+    Promise.all(files.map(function (f) { return compressImage(f); }))
+      .then(function (urls) { urls.forEach(function (u) { onAddPhoto(item, u); }); })
+      .catch(function (err) { alert(err.message); })
+      .finally(function () { setBusy(false); });
+  };
+  return e('div', { className: 'mt-3 flex flex-wrap items-center gap-2' },
+    (photos || []).map(function (p) {
+      return e('div', { key: p.id, className: 'relative' },
+        e('img', { src: p.dataUrl, alt: 'Photo of ' + (item.assetId || 'item'), className: 'w-16 h-16 object-cover rounded-lg border border-slate-200' }),
+        e('button', { type: 'button', 'aria-label': 'Remove photo',
+          onClick: function () { if (window.confirm('Remove this photo?')) onRemovePhoto(p.id); },
+          className: 'absolute -top-2 -right-2 w-6 h-6 rounded-full bg-white border border-slate-300 text-slate-600 text-xs leading-none' }, '✕'));
+    }),
+    e('label', { className: 'h-11 px-3 inline-flex items-center gap-1.5 rounded-lg border text-sm font-semibold cursor-pointer ' +
+        (failed ? 'border-red-300 text-red-700 bg-white hover:bg-red-50' : 'border-slate-300 text-slate-700 hover:bg-slate-50') },
+      e('input', { ref: inputRef, type: 'file', accept: 'image/*', capture: 'environment', multiple: true, className: 'sr-only', onChange: pick, 'aria-label': 'Add photo' }),
+      busy ? 'Adding…' : '📷 ' + (photos && photos.length ? 'Add another' : (failed ? 'Photo the damage' : 'Add photo'))));
+}
+
+// The customer signs on the phone at the end of the job.
+function SignOffButton({ job, onSigned }) {
+  const e = React.createElement;
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [sig, setSig] = useState('');
+  const last = latestSignature(job);
+  const items = (job.items || []).filter(function (i) { return !isUnusedItem(i); });
+  const fails = items.filter(function (i) { return itemStatus(i) === 'fail' || i.overallResult === 'fail'; }).length;
+  const save = function () {
+    if (!sig) return;
+    onSigned({ id: uuid(), kind: 'signature', note: name.trim() || job.clientName || '', dataUrl: sig, createdAt: new Date().toISOString() });
+    setOpen(false); setSig('');
+  };
+  return e(React.Fragment, null,
+    e('button', { type: 'button', onClick: function () { setName((last && last.note) || job.clientName || ''); setOpen(true); },
+      className: 'h-11 px-4 inline-flex items-center gap-2 rounded-lg border text-sm font-semibold ' +
+        (last ? 'border-emerald-300 text-emerald-700 bg-emerald-50' : 'border-slate-300 text-slate-700 hover:bg-slate-50') },
+      last ? '✔ Signed by ' + (last.note || 'customer') : '✍️ Customer sign-off'),
+    open && e('div', { className: 'fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center print:hidden', onClick: function () { setOpen(false); } },
+      e('div', { className: 'bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5', onClick: function (ev) { ev.stopPropagation(); } },
+        e('h2', { className: 'font-bold text-lg text-slate-900' }, 'Customer sign-off'),
+        e('p', { className: 'text-sm text-slate-600 mt-1 mb-3' },
+          items.length + ' item' + (items.length === 1 ? '' : 's') + ' tested' + (fails ? ', ' + fails + ' failed and tagged out of service' : ', all passed') +
+          (job.siteAddress ? ' at ' + job.siteAddress : '') + '. Hand the phone over to sign.'),
+        e('label', { htmlFor: 'signoff-name', className: 'block text-sm font-semibold text-slate-700 mb-1' }, 'Name'),
+        e('input', { id: 'signoff-name', value: name, onChange: function (ev) { setName(ev.target.value); }, autoComplete: 'off',
+          className: inputCls + ' mb-3', placeholder: 'Who is signing' }),
+        e(SignaturePad, { value: sig, onChange: setSig, height: 170, hint: 'Sign above with a finger' }),
+        e('div', { className: 'flex gap-2 mt-4' },
+          e('button', { type: 'button', onClick: function () { setOpen(false); }, className: 'flex-1 h-12 rounded-xl border border-slate-300 font-semibold text-slate-700' }, 'Cancel'),
+          e('button', { type: 'button', disabled: !sig, onClick: save,
+            className: 'flex-1 h-12 rounded-xl font-semibold text-white ' + (sig ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-300') }, 'Save signature')))));
+}
+
+// ---------------------------------------------------------------------------
+// Paperwork pack: insurance certificate and qualifications, attached to
+// certificate emails when ticked. Stored on the server (api/email.php).
+function paperworkCall(action, body) {
+  return remindersCall(loadServerConfig(), action, { api: 'email.php', body: body || {} });
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise(function (res, rej) {
+    const r = new FileReader();
+    r.onload = function () { res(String(r.result)); };
+    r.onerror = function () { rej(new Error("That file couldn't be read.")); };
+    r.readAsDataURL(file);
+  });
+}
+
+function PaperworkPanel() {
+  const e = React.createElement;
+  const [docs, setDocs] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const load = function () {
+    paperworkCall('paperwork_list').then(function (d) { setDocs(d.docs || []); setErr(''); }).catch(function (x) { setErr(x.message); setDocs([]); });
+  };
+  React.useEffect(load, []);
+  const add = function (ev) {
+    const f = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    setBusy(true); setErr('');
+    const go = /^image\//.test(f.type) ? compressImage(f, 2000, 0.85) : readFileAsDataUrl(f);
+    go.then(function (u) { return paperworkCall('paperwork_save', { name: f.name.replace(/\.(heic|webp)$/i, '.jpg'), dataUrl: u }); })
+      .then(load).catch(function (x) { setErr(x.message); }).finally(function () { setBusy(false); });
+  };
+  const del = function (d) {
+    if (!window.confirm('Remove ' + d.name + ' from the pack?')) return;
+    paperworkCall('paperwork_delete', { id: d.id }).then(load).catch(function (x) { setErr(x.message); });
+  };
+  return e('div', null,
+    e('p', { className: 'text-sm text-slate-600 mb-3' }, 'Attached to certificate emails when "Include paperwork" is ticked. Add your public liability insurance certificate, your test and tag qualification, and anything else customers ask for (up to 6 files, 3 MB each).'),
+    docs === null ? e('p', { className: 'text-sm text-slate-500' }, 'Loading…') :
+      e('ul', { className: 'divide-y divide-slate-100 border border-slate-200 rounded-xl mb-3' },
+        docs.length ? docs.map(function (d) {
+          return e('li', { key: d.id, className: 'flex items-center justify-between gap-2 px-3 py-2.5' },
+            e('span', { className: 'text-sm text-slate-800 break-all' }, (d.mime === 'application/pdf' ? '📄 ' : '🖼️ ') + d.name,
+              e('span', { className: 'text-xs text-slate-400 ml-2' }, Math.max(1, Math.round(d.bytes / 1024)) + ' KB')),
+            e('button', { type: 'button', onClick: function () { del(d); }, className: 'h-9 px-3 text-sm text-red-600 rounded-lg hover:bg-red-50' }, 'Remove'));
+        }) : e('li', { className: 'px-3 py-3 text-sm text-slate-500' }, 'Nothing in the pack yet.')),
+    e('label', { className: 'h-11 px-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 text-white text-sm font-semibold cursor-pointer hover:bg-blue-700' },
+      e('input', { type: 'file', accept: 'application/pdf,image/*', className: 'sr-only', onChange: add, 'aria-label': 'Add a document' }),
+      busy ? 'Uploading…' : '+ Add a document'),
+    err && e('p', { className: 'text-sm text-red-600 mt-2' }, err));
+}
+
+// Pass / fail counts for the email's compliance summary.
+function complianceSummary(job) {
+  const items = (job.items || []).filter(function (i) { return !isUnusedItem(i); });
+  const failed = items.filter(function (i) { return itemStatus(i) === 'fail' || i.overallResult === 'fail' || i.removedFromService; }).length;
+  return { items: items.length, passed: items.length - failed, failed: failed };
+}
+
+// ======================================================================
+// 29-bookings.js
+// Booking requests (book.html, from the website or a reminder email):
+// confirm a day, turn one into a job in one tap, send a quote the customer
+// accepts online, and "while I'm in the area" - other customers due soon
+// near that address.
+// ======================================================================
+
+const BOOKING_SERVICES = { tags: "Test and tag", rcd: "Safety switches (RCDs)", lights: "Emergency lights", threephase: "3-phase equipment" };
+const BOOKING_STATUS = {
+  pending: ["New request", "bg-amber-100 text-amber-800"],
+  quoted: ["Quote sent", "bg-blue-100 text-blue-800"],
+  accepted: ["Quote accepted", "bg-emerald-100 text-emerald-800"],
+  confirmed: ["Confirmed", "bg-emerald-600 text-white"],
+  declined: ["Declined", "bg-slate-200 text-slate-600"],
+};
+const TIME_LABEL = { morning: "Morning", afternoon: "Afternoon", any: "Any time" };
+
+function niceDay(ymd) {
+  if (!ymd) return "";
+  const d = new Date(ymd + "T00:00:00");
+  return isNaN(d) ? ymd : d.toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short" });
+}
+function bkMoney(v) { return "$" + (Number(v) || 0).toFixed(2); }
+
+// Other customers due within 60 days, within 10 km of an address.
+function NearbyDue({ site, exclude, compact }) {
+  const e = React.createElement;
+  const cfg = loadServerConfig();
+  const [st, setSt] = useState(null);     // null | 'loading' | {rows, pending, located} | {error}
+  const [forSite, setForSite] = useState("");
+  if (!(cfg.token || cfg.session)) return null;
+  if (!site || site.trim().length < 6) return compact ? null : e("p", { className: "text-xs text-slate-500" }, "Add the site address to see who else is due nearby.");
+  const stale = forSite && forSite !== site;
+  const look = () => {
+    setSt("loading"); setForSite(site);
+    remindersCall(cfg, "nearby", { query: { site: site, days: 60, km: 10, exclude: exclude || "" } })
+      .then(d => setSt(d)).catch(err => setSt({ error: err.message }));
+  };
+  const btn = e("button", { type: "button", onClick: look,
+    className: "mt-2 h-10 px-3 inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 text-emerald-800 text-sm font-semibold hover:bg-emerald-50" },
+    st === "loading" ? "Looking…" : "📍 Who else is due nearby?");
+  if (!st || stale) return btn;
+  if (st === "loading") return btn;
+  if (st.error) return e("div", null, btn, e("p", { className: "text-xs text-red-600 mt-1" }, st.error));
+  return e("div", { className: "mt-2 border border-emerald-200 bg-emerald-50/50 rounded-xl p-3" },
+    e("div", { className: "flex items-center justify-between gap-2" },
+      e("div", { className: "text-sm font-semibold text-emerald-900" },
+        !st.located ? "Couldn't find that suburb on the map." :
+        st.rows.length ? st.rows.length + " customer" + (st.rows.length === 1 ? "" : "s") + " due in the next 60 days within 10 km" : "No one else due nearby in the next 60 days."),
+      e("button", { type: "button", onClick: () => setSt(null), className: "text-xs text-slate-500 underline" }, "Hide")),
+    st.rows.map(r => e("div", { key: r.jobId, className: "mt-2 bg-white border border-slate-200 rounded-lg p-2.5" },
+      e("div", { className: "flex justify-between gap-2" },
+        e("div", { className: "font-semibold text-sm text-slate-900" }, r.clientCompany || r.clientName || "Customer"),
+        e("div", { className: "text-xs font-semibold text-emerald-800 whitespace-nowrap" }, r.km + " km")),
+      e("div", { className: "text-xs text-slate-600" }, r.siteAddress),
+      e("div", { className: "text-xs text-slate-600 mt-0.5" },
+        (r.daysUntil < 0 ? "Overdue since " : "Due ") + niceDay(r.nextTestDate) + " · " + r.itemCount + " items" + (r.estimate ? " · about " + bkMoney(r.estimate) : "") +
+        (r.bookedAt ? " · booking requested" : r.remindedAt ? " · reminded" : "")),
+      e("div", { className: "flex gap-2 mt-1.5" },
+        r.phone && e("a", { href: "tel:" + r.phone.replace(/\s+/g, ""), className: "h-9 px-3 inline-flex items-center rounded-lg border border-slate-300 text-xs font-semibold text-slate-700" }, "📞 Call"),
+        r.email && e("a", { href: "mailto:" + r.email + "?subject=" + encodeURIComponent("Test and tag - we're in your area"), className: "h-9 px-3 inline-flex items-center rounded-lg border border-slate-300 text-xs font-semibold text-slate-700" }, "✉ Email")))),
+    st.pending > 0 && e("p", { className: "text-xs text-slate-500 mt-2" }, "Still finding " + st.pending + " address" + (st.pending === 1 ? "" : "es") + " on the map. ",
+      e("button", { type: "button", onClick: look, className: "underline font-semibold" }, "Check again")),
+    e("p", { className: "text-[10px] text-slate-400 mt-2" }, "Suburb locations © OpenStreetMap contributors"));
+}
+
+// Lines a new quote starts with, from what the customer asked for.
+function quoteStartLines(b) {
+  const n = parseInt(String(b.items || "").replace(/[^0-9]/g, ""), 10) || 0;
+  const s = b.services && b.services.length ? b.services : ["tags"];
+  const lines = [{ label: "Call-out", qty: 1, price: TT_PRICES.callOut || 30 }];
+  if (s.indexOf("tags") >= 0) lines.push({ label: "Test and tag - standard items", qty: n || 1, price: TT_PRICES.standard || 5 });
+  if (s.indexOf("threephase") >= 0) lines.push({ label: "3-phase equipment (up to 32 A)", qty: 1, price: TT_PRICES.three_phase || 12 });
+  if (s.indexOf("rcd") >= 0) lines.push({ label: "Safety switch (RCD) testing", qty: 1, price: 10 });
+  if (s.indexOf("lights") >= 0) lines.push({ label: "Emergency light testing", qty: 1, price: 10 });
+  return lines;
+}
+
+function QuoteEditor({ booking, onSent, onCancel }) {
+  const e = React.createElement;
+  const cfg = loadServerConfig();
+  const [lines, setLines] = useState(() => quoteStartLines(booking).map((l, i) => Object.assign({ key: i }, l)));
+  const [to, setTo] = useState(booking.email || "");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const total = lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
+  const set = (k, patch) => setLines(lines.map(l => l.key === k ? Object.assign({}, l, patch) : l));
+  const send = () => {
+    if (!window.confirm("Email this quote (" + bkMoney(total) + ") to " + to.trim() + "?")) return;
+    setBusy(true); setMsg("");
+    remindersCall(cfg, "quote_send", { body: {
+      bookingId: booking.id, to: to.trim(), name: booking.name, company: booking.company, site: booking.site, note: note,
+      lines: lines.map(l => ({ label: l.label, qty: Number(l.qty) || 0, price: Number(l.price) || 0 })) } })
+      .then(() => { setMsg("Sent. You'll get an email when they accept."); setTimeout(onSent, 1200); })
+      .catch(err => setMsg(err.message)).finally(() => setBusy(false));
+  };
+  const f = "h-10 rounded-lg border border-slate-300 px-2 text-sm";
+  return e("div", { className: "mt-3 border-t border-slate-200 pt-3" },
+    e("div", { className: "text-sm font-semibold text-slate-800 mb-2" }, "Quote"),
+    lines.map(l => e("div", { key: l.key, className: "grid grid-cols-[1fr_auto_auto_auto] gap-1.5 mb-1.5 items-center" },
+      e("input", { className: f + " min-w-0", value: l.label, "aria-label": "Line", onChange: ev => set(l.key, { label: ev.target.value }) }),
+      e("input", { className: f + " w-14 text-center", inputMode: "decimal", value: l.qty, "aria-label": "Quantity", onChange: ev => set(l.key, { qty: ev.target.value }) }),
+      e("input", { className: f + " w-20 text-right", inputMode: "decimal", value: l.price, "aria-label": "Price each", onChange: ev => set(l.key, { price: ev.target.value }) }),
+      e("button", { type: "button", "aria-label": "Remove line", onClick: () => setLines(lines.filter(x => x.key !== l.key)), className: "w-9 h-10 text-slate-400 hover:text-red-600" }, "✕"))),
+    e("button", { type: "button", onClick: () => setLines(lines.concat([{ key: Date.now(), label: "", qty: 1, price: "" }])), className: "text-sm font-semibold text-blue-700 underline" }, "+ Add a line"),
+    e("div", { className: "text-right font-bold text-slate-900 mt-1" }, "Total " + bkMoney(total), e("span", { className: "font-normal text-xs text-slate-500" }, " (no GST)")),
+    e("label", { className: "block text-xs font-semibold text-slate-600 mt-2 mb-1" }, "Send to"),
+    e("input", { type: "email", inputMode: "email", className: f + " w-full", value: to, onChange: ev => setTo(ev.target.value) }),
+    e("label", { className: "block text-xs font-semibold text-slate-600 mt-2 mb-1" }, "Note (optional)"),
+    e("textarea", { className: "w-full min-h-[60px] p-2 rounded-lg border border-slate-300 text-sm", value: note, onChange: ev => setNote(ev.target.value), placeholder: "e.g. Happy to do it on the 12th." }),
+    e("div", { className: "flex gap-2 mt-2" },
+      e("button", { type: "button", onClick: send, disabled: busy || !REMINDER_EMAIL_RE.test(to.trim()) || total <= 0,
+        className: "h-11 px-4 rounded-xl bg-blue-600 text-white text-sm font-semibold disabled:opacity-40" }, busy ? "Sending…" : "Email quote"),
+      e("button", { type: "button", onClick: onCancel, className: "h-11 px-3 rounded-xl text-sm font-semibold text-slate-500" }, "Cancel")),
+    msg && e("p", { className: "text-sm mt-2 " + (/^Sent/.test(msg) ? "text-emerald-700" : "text-red-600") }, msg));
+}
+
+// A new job from a booking: the customer and site, and when it came from a
+// reminder, the items from their last visit (identity only, no readings).
+function jobPrefillFromBooking(b, jobs) {
+  const last = b.lastJobId ? (jobs || []).find(j => j.serverId === b.lastJobId || j.id === b.lastJobId) : null;
+  const pre = {
+    id: uuid(),
+    clientName: (last && last.clientName) || b.name || "",
+    clientCompany: (last && last.clientCompany) || b.company || "",
+    clientEmail: b.email || (last && last.clientEmail) || "",
+    clientPhone: b.phone || (last && last.clientPhone) || "",
+    siteAddress: b.site || (last && last.siteAddress) || "",
+    testDate: b.date || new Date().toISOString().slice(0, 10),
+    bookingId: b.id,
+  };
+  if (last) {
+    ["clientId", "environment", "retestMonths", "siteMode"].forEach(k => { if (last[k] !== undefined && last[k] !== "") pre[k] = last[k]; });
+    const items = (last.items || []).filter(it => !isUnusedItem(it)).map(itemFromHistory);
+    if (items.length) pre.items = items;
+  }
+  return pre;
+}
+
+function BookingCard({ b, jobs, onChanged, onCreateJob }) {
+  const e = React.createElement;
+  const cfg = loadServerConfig();
+  const [mode, setMode] = useState("");      // '' | confirm | decline | quote
+  const [date, setDate] = useState(b.date);
+  const [time, setTime] = useState(b.time || "any");
+  const [at, setAt] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const st = BOOKING_STATUS[b.status] || BOOKING_STATUS.pending;
+  const open = ["pending", "quoted", "accepted"].indexOf(b.status) >= 0;
+  const setStatus = (status) => {
+    setBusy(true); setMsg("");
+    remindersCall(cfg, "booking_set", { body: { id: b.id, status: status, date: date, time: time, at: at, message: note } })
+      .then(d => { setMode(""); onChanged(); setMsg(d.emailed ? "Done - " + (b.email || "they") + " has been emailed." : "Done."); })
+      .catch(err => setMsg(err.message)).finally(() => setBusy(false));
+  };
+  const makeJob = () => {
+    const pre = jobPrefillFromBooking(b, jobs);
+    remindersCall(cfg, "booking_set", { body: { id: b.id, jobId: pre.id } }).catch(() => {}).finally(() => onCreateJob(pre));
+  };
+  const existing = b.newJobId && (jobs || []).find(j => j.id === b.newJobId || j.serverId === b.newJobId);
+  const btn = "h-11 px-3 rounded-xl text-sm font-semibold ";
+  return e("div", { className: "bg-white border border-slate-200 rounded-xl p-3" },
+    e("div", { className: "flex items-start justify-between gap-2" },
+      e("div", { className: "min-w-0" },
+        e("div", { className: "font-semibold text-slate-900" }, b.company || b.name),
+        b.company && e("div", { className: "text-xs text-slate-500" }, b.name)),
+      e("span", { className: "text-[11px] font-semibold px-2 py-1 rounded-full whitespace-nowrap " + st[1] }, st[0])),
+    e("div", { className: "text-sm text-slate-700 mt-1" }, b.site),
+    e("div", { className: "text-sm text-slate-700" }, "📅 " + niceDay(b.date) + " · " + (TIME_LABEL[b.time] || "Any time")),
+    e("div", { className: "text-xs text-slate-500 mt-1" },
+      [b.source === "reminder" ? "From a reminder" + (b.lastCert ? " (last job " + b.lastCert + ")" : "") : "From the website",
+       b.services.length ? b.services.map(s => BOOKING_SERVICES[s] || s).join(", ") : "",
+       b.items ? "about " + b.items + " items" : ""].filter(Boolean).join(" · ")),
+    b.notes && e("div", { className: "text-xs text-slate-600 mt-1 italic" }, "“" + b.notes + "”"),
+    b.quote && e("div", { className: "text-xs text-slate-600 mt-1" }, "Quote " + bkMoney(b.quote.total) + ": " + b.quote.status),
+    e("div", { className: "flex flex-wrap gap-2 mt-2" },
+      b.phone && e("a", { href: "tel:" + b.phone.replace(/\s+/g, ""), className: btn + "border border-slate-300 text-slate-700 inline-flex items-center" }, "📞 " + b.phone),
+      b.email && e("a", { href: "mailto:" + b.email, className: btn + "border border-slate-300 text-slate-700 inline-flex items-center" }, "✉ Email")),
+    e(NearbyDue, { site: b.site, exclude: b.lastJobId }),
+    e("div", { className: "flex flex-wrap gap-2 mt-3" },
+      existing ? e("button", { type: "button", onClick: () => onCreateJob(null, existing.id), className: btn + "bg-slate-800 text-white" }, "Open job " + (existing.certNumber || "")) :
+        b.status !== "declined" && e("button", { type: "button", onClick: makeJob, className: btn + "bg-slate-800 text-white" }, "➕ Create job"),
+      open && e("button", { type: "button", onClick: () => setMode(mode === "confirm" ? "" : "confirm"), className: btn + "bg-emerald-600 text-white" }, "✔ Confirm day"),
+      open && b.status !== "accepted" && e("button", { type: "button", onClick: () => setMode(mode === "quote" ? "" : "quote"), className: btn + "border border-blue-300 text-blue-700" }, "Quote"),
+      open && e("button", { type: "button", onClick: () => setMode(mode === "decline" ? "" : "decline"), className: btn + "text-slate-500" }, "Decline")),
+    mode === "confirm" && e("div", { className: "mt-3 border-t border-slate-200 pt-3 grid grid-cols-2 gap-2" },
+      e("label", { className: "text-xs font-semibold text-slate-600" }, "Day", e("input", { type: "date", value: date, onChange: ev => setDate(ev.target.value), className: inputCls + " mt-1 h-11" })),
+      e("label", { className: "text-xs font-semibold text-slate-600" }, "Time", e("select", { value: time, onChange: ev => setTime(ev.target.value), className: inputCls + " mt-1 h-11" },
+        e("option", { value: "morning" }, "Morning"), e("option", { value: "afternoon" }, "Afternoon"), e("option", { value: "any" }, "During the day"))),
+      e("label", { className: "text-xs font-semibold text-slate-600 col-span-2" }, "Exact time (optional)", e("input", { type: "time", value: at, onChange: ev => setAt(ev.target.value), className: inputCls + " mt-1 h-11" })),
+      e("label", { className: "text-xs font-semibold text-slate-600 col-span-2" }, "Message (optional)", e("textarea", { value: note, onChange: ev => setNote(ev.target.value), className: inputCls + " mt-1", rows: 2, placeholder: "e.g. I'll call 30 minutes before." })),
+      e("button", { type: "button", disabled: busy || !date, onClick: () => setStatus("confirmed"), className: btn + "bg-emerald-600 text-white col-span-2" },
+        busy ? "Saving…" : b.email ? "Confirm and email " + b.email : "Confirm")),
+    mode === "decline" && e("div", { className: "mt-3 border-t border-slate-200 pt-3" },
+      e("textarea", { value: note, onChange: ev => setNote(ev.target.value), className: inputCls, rows: 2, placeholder: "Optional message, e.g. Could you do the following Tuesday?" }),
+      e("button", { type: "button", disabled: busy, onClick: () => setStatus("declined"), className: btn + "border border-red-300 text-red-700 mt-2" }, b.email ? "Decline and email" : "Decline")),
+    mode === "quote" && e(QuoteEditor, { booking: b, onSent: () => { setMode(""); onChanged(); }, onCancel: () => setMode("") }),
+    msg && e("p", { className: "text-sm mt-2 " + (/^Done/.test(msg) ? "text-emerald-700" : "text-red-600") }, msg));
+}
+
+function BookingsPanel({ jobs, onClose, onCreateJob, onCount }) {
+  const e = React.createElement;
+  const cfg = loadServerConfig();
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState("");
+  const [showOld, setShowOld] = useState(false);
+  const load = () => remindersCall(cfg, "bookings").then(d => { setRows(d.rows || []); setErr(""); }).catch(x => { setErr(x.message); setRows([]); });
+  React.useEffect(() => { load(); }, []);
+  const today = new Date().toISOString().slice(0, 10);
+  const active = (rows || []).filter(b => ["pending", "quoted", "accepted"].indexOf(b.status) >= 0 || (b.status === "confirmed" && b.date >= today));
+  React.useEffect(() => { if (rows && onCount) onCount(active.filter(b => b.status !== "confirmed").length); }, [rows]);
+  const old = (rows || []).filter(b => active.indexOf(b) < 0);
+  return e("div", { className: "bg-slate-50 border border-slate-200 rounded-2xl p-3 sm:p-4 mb-4" },
+    e("div", { className: "flex items-center justify-between mb-3" },
+      e("h2", { className: "font-bold text-slate-900 text-lg" }, "Bookings"),
+      e("button", { type: "button", onClick: onClose, className: "h-10 px-3 text-sm font-semibold text-slate-600" }, "Close")),
+    rows === null && e("p", { className: "text-sm text-slate-500" }, "Loading…"),
+    err && e("p", { className: "text-sm text-red-600" }, err),
+    rows && !active.length && !err && e("p", { className: "text-sm text-slate-500" }, "No open booking requests. Customers book at zoltanstudios.au/book.html."),
+    e("div", { className: "flex flex-col gap-3" }, active.map(b => e(BookingCard, { key: b.id, b: b, jobs: jobs, onChanged: load, onCreateJob: onCreateJob }))),
+    old.length > 0 && e("button", { type: "button", onClick: () => setShowOld(!showOld), className: "mt-3 text-sm font-semibold text-slate-600 underline" },
+      (showOld ? "Hide" : "Show") + " past bookings (" + old.length + ")"),
+    showOld && e("div", { className: "flex flex-col gap-3 mt-3" }, old.map(b => e(BookingCard, { key: b.id, b: b, jobs: jobs, onChanged: load, onCreateJob: onCreateJob }))));
+}
+
+// ======================================================================
+// 30-business.js
+// The business side: monthly report, due-work forecast, invoice lines to
+// type into Hnry, the paperwork pack, and the weekly backup reminder.
+// ======================================================================
+
+// What a job is worth at the published rates (the same maths as the job
+// form's estimate): call-out, items by type, parts fitted, fixed RCDs, lights.
+function jobInvoiceLines(job, parts) {
+  const items = (job.items || []).filter(i => !isUnusedItem(i));
+  const counts = {};
+  items.forEach(i => { const t = TT_PRICES[i.itemType] !== undefined && i.itemType !== "callOut" ? i.itemType : "standard"; counts[t] = (counts[t] || 0) + 1; });
+  const label = {
+    standard: "Test and tag - standard items", power_tool: "Test and tag - power tools / heavy equipment",
+    three_phase: "Test and tag - 3-phase equipment (up to 32 A)", rcd: "Portable RCD testing", microwave: "Microwave leakage testing",
+  };
+  const lines = [];
+  if (items.length || fixedRcdSummary(job).tested || lightsSummary(job).total) lines.push({ label: "Call-out", qty: 1, price: TT_PRICES.callOut });
+  Object.keys(label).forEach(t => { if (counts[t]) lines.push({ label: label[t], qty: counts[t], price: TT_PRICES[t] }); });
+  const fr = fixedRcdSummary(job).tested;
+  if (fr) lines.push({ label: "Safety switch (RCD) testing", qty: fr, price: fixedRcdTotalPrice(job) / fr });
+  const ls = lightsSummary(job); const ln = ls.pass + ls.fail;
+  if (ln) lines.push({ label: "Emergency light testing", qty: ln, price: lightsTotalPrice(job) / ln });
+  const byPart = {};
+  items.forEach(i => { const p = partById(parts || [], i.partId); if (p && !p.consumable) { (byPart[p.id] = byPart[p.id] || { label: "Part: " + p.name, qty: 0, price: Number(p.sell) || 0 }).qty++; } });
+  Object.keys(byPart).forEach(k => lines.push(byPart[k]));
+  lines.forEach(l => { l.amount = Math.round(l.qty * l.price * 100) / 100; });
+  return { lines: lines, total: lines.reduce((s, l) => s + l.amount, 0) };
+}
+
+function invoiceText(job, inv) {
+  const who = [job.clientCompany, job.clientName].filter(Boolean).join(" - ");
+  return [
+    "Client: " + who,
+    job.clientEmail ? "Email: " + job.clientEmail : "",
+    "Reference: " + (job.certNumber || "") + (job.siteAddress ? " - " + job.siteAddress : ""),
+    "Date of work: " + formatDisplayDate(job.testDate),
+    "",
+    inv.lines.map(l => l.label + "\t" + l.qty + " x $" + l.price.toFixed(2) + "\t$" + l.amount.toFixed(2)).join("\n"),
+    "",
+    "Total: $" + inv.total.toFixed(2) + " (no GST)",
+  ].filter((x, i) => x !== "" || i > 2).join("\n");
+}
+
+// "Invoice for Hnry": the lines laid out to type (or paste) into a new Hnry
+// invoice. Hnry has no import, so each line copies on its own too.
+function InvoiceButton({ job }) {
+  const e = React.createElement;
+  const parts = usePartsCatalogue();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState("");
+  const inv = useMemo(() => open ? jobInvoiceLines(job, parts) : null, [open, job, parts]);
+  const copy = (text, what) => {
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => { setCopied(what); setTimeout(() => setCopied(""), 1500); }).catch(() => setCopied("Couldn't copy here"));
+  };
+  return e(React.Fragment, null,
+    e("button", { type: "button", onClick: () => setOpen(true), className: "h-11 px-4 inline-flex items-center gap-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50" }, "🧾 Invoice for Hnry"),
+    open && e("div", { className: "fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center print:hidden", onClick: () => setOpen(false) },
+      e("div", { className: "bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 max-h-[90vh] overflow-y-auto", onClick: ev => ev.stopPropagation() },
+        e("h2", { className: "font-bold text-lg text-slate-900" }, "Invoice details for Hnry"),
+        e("p", { className: "text-sm text-slate-600 mt-1 mb-3" }, "Start a new invoice in Hnry and copy these across. Tap a line to copy it."),
+        e("div", { className: "text-sm text-slate-800 mb-3" },
+          e("div", null, e("strong", null, "Client: "), [job.clientCompany, job.clientName].filter(Boolean).join(" - ") || "—"),
+          job.clientEmail && e("div", null, e("strong", null, "Email: "), job.clientEmail),
+          e("div", null, e("strong", null, "Reference: "), (job.certNumber || "") + (job.siteAddress ? " - " + job.siteAddress : "")),
+          e("div", null, e("strong", null, "Date of work: "), formatDisplayDate(job.testDate))),
+        e("div", { className: "border border-slate-200 rounded-xl divide-y divide-slate-100" },
+          inv.lines.length ? inv.lines.map((l, i) => e("button", { key: i, type: "button", onClick: () => copy(l.label, l.label),
+            className: "w-full text-left px-3 py-2.5 flex justify-between gap-3 hover:bg-slate-50" },
+            e("span", { className: "text-sm text-slate-800" }, l.label, e("span", { className: "block text-xs text-slate-500" }, l.qty + " × $" + l.price.toFixed(2))),
+            e("span", { className: "text-sm font-semibold text-slate-900 whitespace-nowrap" }, "$" + l.amount.toFixed(2))))
+            : e("p", { className: "px-3 py-3 text-sm text-slate-500" }, "Nothing to charge yet.")),
+        e("div", { className: "flex justify-between font-bold text-slate-900 mt-2 px-1" }, e("span", null, "Total (no GST)"), e("span", null, "$" + inv.total.toFixed(2))),
+        e("div", { className: "flex gap-2 mt-4" },
+          e("button", { type: "button", onClick: () => copy(invoiceText(job, inv), "all"), className: "flex-1 h-12 rounded-xl bg-blue-600 text-white font-semibold" }, copied === "all" ? "Copied" : "Copy all"),
+          e("button", { type: "button", onClick: () => setOpen(false), className: "flex-1 h-12 rounded-xl border border-slate-300 font-semibold text-slate-700" }, "Close")),
+        copied && copied !== "all" && e("p", { className: "text-xs text-emerald-700 mt-2" }, /^Couldn/.test(copied) ? copied : "Copied: " + copied))));
+}
+
+// ---------------------------------------------------------------------------
+// Monthly report, from the jobs in the app.
+function customerKey(j) {
+  return (String(j.clientEmail || "").trim().toLowerCase()) || (String(j.clientCompany || j.clientName || "").trim().toLowerCase());
+}
+
+function monthlyReport(jobs, parts, months) {
+  const done = (jobs || []).filter(j => j.testDate && (j.items || []).some(i => !isUnusedItem(i)));
+  const firstSeen = {};
+  done.slice().sort((a, b) => String(a.testDate).localeCompare(String(b.testDate))).forEach(j => {
+    const k = customerKey(j); if (k && !firstSeen[k]) firstSeen[k] = j.testDate.slice(0, 7);
+  });
+  const out = [];
+  const now = new Date();
+  for (let m = 0; m < months; m++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+    const ym = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+    const js = done.filter(j => j.testDate.slice(0, 7) === ym);
+    const row = { ym: ym, label: d.toLocaleDateString("en-AU", { month: "short", year: "numeric" }), jobs: js.length, items: 0, failed: 0, value: 0, newCust: 0, repeatCust: 0 };
+    const seen = {};
+    js.forEach(j => {
+      const items = (j.items || []).filter(i => !isUnusedItem(i));
+      row.items += items.length;
+      row.failed += items.filter(i => itemStatus(i) === "fail" || i.overallResult === "fail").length;
+      row.value += jobInvoiceLines(j, parts).total;
+      const k = customerKey(j);
+      if (k && !seen[k]) { seen[k] = 1; if (firstSeen[k] === ym) row.newCust++; else row.repeatCust++; }
+    });
+    out.push(row);
+  }
+  return out;
+}
+
+function BusinessPanel({ jobs, onClose }) {
+  const e = React.createElement;
+  const parts = usePartsCatalogue();
+  const cfg = loadServerConfig();
+  const online = !!(cfg.token || cfg.session);
+  const [tab, setTab] = useState("report");
+  const rows = useMemo(() => monthlyReport(jobs, parts, 12), [jobs, parts]);
+  const [due, setDue] = useState(null);
+  const [bookings, setBookings] = useState(null);
+  React.useEffect(() => {
+    if (!online) return;
+    remindersCall(cfg, "due", { query: { days: 365 } }).then(d => setDue(d.rows || [])).catch(() => setDue([]));
+    remindersCall(cfg, "bookings").then(d => setBookings(d.rows || [])).catch(() => setBookings([]));
+  }, []);
+  const tabBtn = (k, label) => e("button", { type: "button", onClick: () => setTab(k),
+    className: "h-10 px-3 rounded-lg text-sm font-semibold " + (tab === k ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100") }, label);
+  const year = rows.reduce((s, r) => ({ jobs: s.jobs + r.jobs, items: s.items + r.items, value: s.value + r.value }), { jobs: 0, items: 0, value: 0 });
+
+  const forecast = useMemo(() => {
+    if (!due) return null;
+    const b = [{ label: "Overdue", f: r => r.daysUntil < 0 }, { label: "Next 3 months", f: r => r.daysUntil >= 0 && r.daysUntil <= 91 },
+               { label: "3 to 6 months", f: r => r.daysUntil > 91 && r.daysUntil <= 182 }, { label: "6 to 12 months", f: r => r.daysUntil > 182 }];
+    return b.map(x => { const rs = due.filter(x.f); return { label: x.label, sites: rs.length, items: rs.reduce((s, r) => s + r.itemCount, 0), value: rs.reduce((s, r) => s + (r.estimate || 0), 0) }; });
+  }, [due]);
+  const sources = useMemo(() => {
+    if (!bookings) return null;
+    const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+    const rs = bookings.filter(b => String(b.createdAt).slice(0, 10) >= since);
+    const n = s => rs.filter(b => b.source === s).length;
+    return { website: n("website"), reminder: n("reminder"), total: rs.length,
+             quotes: rs.filter(b => b.quote).length, accepted: rs.filter(b => b.quote && b.quote.status === "accepted").length,
+             confirmed: rs.filter(b => b.status === "confirmed").length };
+  }, [bookings]);
+
+  const cell = "px-2 py-2 text-right whitespace-nowrap";
+  return e("div", { className: "bg-slate-50 border border-slate-200 rounded-2xl p-3 sm:p-4 mb-4" },
+    e("div", { className: "flex items-center justify-between mb-2" },
+      e("h2", { className: "font-bold text-slate-900 text-lg" }, "Business"),
+      e("button", { type: "button", onClick: onClose, className: "h-10 px-3 text-sm font-semibold text-slate-600" }, "Close")),
+    e("div", { className: "flex flex-wrap gap-1 mb-3" }, tabBtn("report", "Monthly"), tabBtn("forecast", "Due work"), tabBtn("paperwork", "Paperwork")),
+    tab === "report" && e("div", null,
+      e("div", { className: "grid grid-cols-3 gap-2 mb-3" },
+        [["Jobs (12 mo)", year.jobs], ["Items tested", year.items], ["Work value", "$" + Math.round(year.value).toLocaleString("en-AU")]].map(x =>
+          e("div", { key: x[0], className: "bg-white border border-slate-200 rounded-xl p-2.5" },
+            e("div", { className: "text-[11px] text-slate-500" }, x[0]), e("div", { className: "text-lg font-bold text-slate-900" }, x[1])))),
+      e("div", { className: "overflow-x-auto bg-white border border-slate-200 rounded-xl" },
+        e("table", { className: "w-full text-sm" },
+          e("thead", null, e("tr", { className: "text-xs text-slate-500 border-b border-slate-200" },
+            e("th", { className: "px-2 py-2 text-left" }, "Month"), e("th", { className: cell }, "Jobs"), e("th", { className: cell }, "Items"),
+            e("th", { className: cell }, "Failed"), e("th", { className: cell }, "Value"), e("th", { className: cell }, "New / repeat"))),
+          e("tbody", null, rows.map(r => e("tr", { key: r.ym, className: "border-b border-slate-100 " + (r.jobs ? "" : "text-slate-400") },
+            e("td", { className: "px-2 py-2" }, r.label), e("td", { className: cell }, r.jobs), e("td", { className: cell }, r.items),
+            e("td", { className: cell }, r.failed), e("td", { className: cell }, "$" + Math.round(r.value).toLocaleString("en-AU")),
+            e("td", { className: cell }, r.jobs ? r.newCust + " / " + r.repeatCust : "")))))),
+      e("p", { className: "text-xs text-slate-500 mt-2" }, "Value is the work at your published rates plus parts fitted, not what was paid (that's in Hnry)."),
+      sources && e("div", { className: "mt-3 bg-white border border-slate-200 rounded-xl p-3 text-sm text-slate-700" },
+        e("div", { className: "font-semibold text-slate-900 mb-1" }, "Bookings in the last 12 months: " + sources.total),
+        e("div", null, "From the website: " + sources.website + " · from reminder emails: " + sources.reminder),
+        e("div", null, "Quotes sent: " + sources.quotes + " · accepted: " + sources.accepted + " · confirmed bookings: " + sources.confirmed))),
+    tab === "forecast" && e("div", null,
+      !online ? e("p", { className: "text-sm text-slate-500" }, "Connect to the server to see due work.") :
+      !forecast ? e("p", { className: "text-sm text-slate-500" }, "Loading…") :
+      e("div", { className: "grid grid-cols-2 gap-2" }, forecast.map(f => e("div", { key: f.label, className: "bg-white border border-slate-200 rounded-xl p-3" },
+        e("div", { className: "text-xs text-slate-500" }, f.label),
+        e("div", { className: "text-xl font-bold " + (f.label === "Overdue" && f.sites ? "text-red-700" : "text-slate-900") }, "$" + Math.round(f.value).toLocaleString("en-AU")),
+        e("div", { className: "text-xs text-slate-600" }, f.sites + " site" + (f.sites === 1 ? "" : "s") + " · " + f.items + " items")))),
+      online && e("p", { className: "text-xs text-slate-500 mt-2" }, "Retests coming due, priced like last time at today's rates. Overdue counts sites up to 120 days past due.")),
+    tab === "paperwork" && (online ? e(PaperworkPanel) : e("p", { className: "text-sm text-slate-500" }, "Connect to the server to manage the paperwork pack.")));
+}
+
+// ---------------------------------------------------------------------------
+// Weekly backup reminder: a banner after 7 days, one tap downloads.
+const LAST_BACKUP_KEY = "zoltanstudios-last-backup-v1";
+function downloadBackupNow(jobs) {
+  const data = buildBackup(jobs);
+  const json = JSON.stringify(data, null, 2);
+  const name = "testtag-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+  if (isDesktopShell()) {
+    const esc = json.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    openHtmlInWindow("<title>" + name + "</title><div style=\"font:13px/1.5 -apple-system,Segoe UI,Arial,sans-serif;padding:16px\"><p style=\"margin:0 0 10px\"><strong>" + data.counts.jobs + " jobs.</strong> Select all (Ctrl+A), copy, and save into a file named <code>" + name + "</code>.</p><textarea style=\"width:100%;height:70vh;font:12px monospace\">" + esc + "</textarea></div>", name);
+  } else {
+    downloadSingleFile(json, name, "application/json");
+  }
+  try { localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString()); window.dispatchEvent(new Event("zs-backup-done")); } catch (e) {}
+}
+
+function BackupBanner({ jobs }) {
+  const e = React.createElement;
+  const read = () => { try { return localStorage.getItem(LAST_BACKUP_KEY) || ""; } catch (x) { return ""; } };
+  const [last, setLast] = useState(read);
+  const [snooze, setSnooze] = useState(false);
+  React.useEffect(() => {
+    const f = () => setLast(read());
+    window.addEventListener("zs-backup-done", f);
+    return () => window.removeEventListener("zs-backup-done", f);
+  }, []);
+  const days = last ? Math.floor((Date.now() - Date.parse(last)) / 864e5) : null;
+  if (snooze || !(jobs || []).length || (days !== null && days < 7)) return null;
+  return e("div", { className: "mb-3 bg-indigo-50 border border-indigo-200 rounded-xl p-3 flex flex-wrap items-center gap-2 justify-between" },
+    e("div", { className: "text-sm text-indigo-900" }, e("strong", null, "Backup. "),
+      days === null ? "You haven't downloaded a backup on this device yet." : "Last backup " + days + " days ago.",
+      " Keeps a copy of every job, photo and setting."),
+    e("div", { className: "flex gap-2" },
+      e("button", { type: "button", onClick: () => { try { downloadBackupNow(jobs); } catch (x) { alert("Backup failed: " + x.message); } },
+        className: "h-10 px-4 rounded-lg bg-indigo-600 text-white text-sm font-semibold" }, "Download backup"),
+      e("button", { type: "button", onClick: () => setSnooze(true), className: "h-10 px-3 text-sm text-indigo-700" }, "Later")));
 }
 
 // ======================================================================
@@ -7910,6 +8562,23 @@ function JobFormView({
   // What an item card needs from the job (site mode only). Kept as its own
   // object so typing in the client fields doesn't re-render every card.
   const jobCtx = useMemo(() => ({ siteMode: job.siteMode, environment: job.environment }), [job.siteMode, job.environment]);
+  // Photos taken on an item card (attachments with an itemId), by item.
+  const photosByItem = useMemo(() => {
+    const m = {};
+    (job.attachments || []).forEach(a => { if (a.itemId && a.kind !== "signature") (m[a.itemId] = m[a.itemId] || []).push(a); });
+    return m;
+  }, [job.attachments]);
+  const addAttachment = useCallback(att => {
+    setDirty(true);
+    setJob(j => ({ ...j, attachments: [...(j.attachments || []), att] }));
+  }, []);
+  const addItemPhoto = useCallback((item, dataUrl) => addAttachment({
+    id: uuid(), kind: "photo", itemId: item.id, note: itemPhotoNote(item), dataUrl: dataUrl, createdAt: new Date().toISOString()
+  }), [addAttachment]);
+  const removeAttachment = useCallback(id => {
+    setDirty(true);
+    setJob(j => ({ ...j, attachments: (j.attachments || []).filter(a => a.id !== id) }));
+  }, []);
   const [itemFilter, setItemFilter] = useState(() => makeItemFilter("all", []));
   const nextTestDate = addMonths(job.testDate, job.retestMonths);
   const tagColour = getTagColour(job.testDate, job.retestMonths);
@@ -8067,6 +8736,10 @@ function JobFormView({
       siteAddress: e.target.value
     }),
     placeholder: "123 Example St, Melbourne VIC"
+  }), /*#__PURE__*/React.createElement(NearbyDue, {
+    site: job.siteAddress,
+    exclude: job.serverId || job.id,
+    compact: true
   })), /*#__PURE__*/React.createElement(Field, {
     label: "Client Email"
   }, /*#__PURE__*/React.createElement("input", {
@@ -8270,7 +8943,14 @@ function JobFormView({
     className: "list-decimal list-inside space-y-0.5"
   }, /*#__PURE__*/React.createElement("li", null, "Menu B → F3 to open the RCD menu, then F2 for Ramp Test"), /*#__PURE__*/React.createElement("li", null, "Press F2 to set RCD Type (I or II) and turn Portable RCD (PRCD) on if testing a portable unit"), /*#__PURE__*/React.createElement("li", null, "Press F3 - current ramps up until the RCD trips, trip current is shown on screen"), /*#__PURE__*/React.createElement("li", null, "Add 2mA to the displayed reading (tester's nominal leakage) before comparing to the pass/fail limit"))), /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400 border-t border-slate-100 pt-3"
-  }, "Use the Enter button on the tester to switch between Menu A and Menu B. All Menu B tests require mains power - they won't run on battery."))), IS_HOSTED && /*#__PURE__*/React.createElement(CapturePanel, {
+  }, "Use the Enter button on the tester to switch between Menu A and Menu B. All Menu B tests require mains power - they won't run on battery."))), /*#__PURE__*/React.createElement("div", {
+    className: "mb-6 flex flex-wrap items-center gap-2"
+  }, /*#__PURE__*/React.createElement(SignOffButton, {
+    job: job,
+    onSigned: addAttachment
+  }), /*#__PURE__*/React.createElement(InvoiceButton, {
+    job: job
+  })), IS_HOSTED && /*#__PURE__*/React.createElement(CapturePanel, {
   job: job,
   onAttach: function (list, removeId) {
     if (removeId) {
@@ -8335,7 +9015,10 @@ function JobFormView({
     onUpdate: updateItem,
     onRemove: removeItem,
     onPick: setPickerItemId,
-    onCopy: copyItem
+    onCopy: copyItem,
+    photos: photosByItem[item.id] || NO_PHOTOS,
+    onAddPhoto: addItemPhoto,
+    onRemovePhoto: removeAttachment
   }))), itemFilter.ids && job.items.every(it => !itemVisible(itemFilter, it)) && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 text-center py-6"
   }, "Nothing here. ", /*#__PURE__*/React.createElement("button", {
@@ -8481,6 +9164,8 @@ function JobFormView({
 
 // Phones only: the save buttons live at the very bottom of a long form, so
 // keep Add item / Save / Certificate within thumb reach the whole time.
+const NO_PHOTOS = [];
+
 function JobFormPhoneBar({ saving, dirty, onAdd, onScan, onSave, onReport, showAdd }) {
   const e = React.createElement;
   return e("div", {
@@ -8991,6 +9676,20 @@ function EmailCertButton({
   var d = React.useState('');
   var done = d[0],
     setDone = d[1];
+  var pk = React.useState(false);
+  var withPack = pk[0],
+    setWithPack = pk[1];
+  var pc = React.useState(0);
+  var packCount = pc[0],
+    setPackCount = pc[1];
+  React.useEffect(function () {
+    if (!open) return;
+    paperworkCall('paperwork_list').then(function (d) {
+      var n = (d.docs || []).length;
+      setPackCount(n);
+      setWithPack(n > 0);
+    }).catch(function () { setPackCount(0); });
+  }, [open]);
   function send() {
     setBusy(true);
     setErr('');
@@ -8998,7 +9697,9 @@ function EmailCertButton({
     emailDocumentToClient(job, {
       to: to.trim(),
       message: msg.trim(),
-      kind: kind
+      kind: kind,
+      paperwork: withPack,
+      summary: kind === 'generator' ? null : complianceSummary(job)
     }).then(function (r) {
       setDone('Sent to ' + r.to);
       setTimeout(function () {
@@ -9073,7 +9774,17 @@ function EmailCertButton({
       setMsg(ev.target.value);
     },
     className: "w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-  }))), /*#__PURE__*/React.createElement("div", {
+  })), React.createElement("label", {
+    className: "flex items-start gap-3 text-sm text-slate-700 min-h-[44px] py-1"
+  }, React.createElement("input", {
+    type: "checkbox",
+    className: "w-5 h-5 mt-0.5",
+    checked: withPack,
+    disabled: !packCount,
+    onChange: function (ev) { setWithPack(ev.target.checked); }
+  }), React.createElement("span", null, React.createElement("strong", null, "Include paperwork"), " ",
+    packCount ? "(" + packCount + " document" + (packCount === 1 ? "" : "s") + ": insurance, qualifications)" :
+      React.createElement("span", { className: "text-slate-400" }, "- add documents under Business \u2192 Paperwork")))), /*#__PURE__*/React.createElement("div", {
     className: "px-5 py-4 border-t border-slate-100 flex justify-end gap-2"
   }, /*#__PURE__*/React.createElement("button", {
     onClick: function () {
@@ -9276,12 +9987,16 @@ function TestTagRecordsApp() {
     setActiveJobId(id);
     setView("form");
   };
-  const createJob = async () => {
+  // prefill: fields for the new job (from a booking). openId: open an existing job instead.
+  const createJob = async (prefill, openId) => {
+    if (openId) { openJob(openId); return; }
+    const pre = prefill && typeof prefill === "object" && !prefill.nativeEvent && !prefill.target ? prefill : null;
     const registry = await loadCertRegistry();
     const updatedRegistry = markExpiredEntries(registry, jobs);
     const certNumber = generateCertNumber(updatedRegistry);
     const job = {
       ...blankJob(),
+      ...(pre || {}),
       certNumber
     };
     const newRegistry = await registerCertNumber(certNumber, job.id);
@@ -9440,7 +10155,8 @@ function TestTagRecordsApp() {
     onDisconnectFolder: handleDisconnectFolder,
     onRefreshFolder: handleRefreshFromFolder,
     certRegistry: certRegistry,
-    onOpenParts: () => setView("parts")
+    onOpenParts: () => setView("parts"),
+    onCreateFrom: createJob
   }), view === "parts" && /*#__PURE__*/React.createElement(PartsView, {
     onBack: () => setView("list")
   }), view === "form" && activeJob && /*#__PURE__*/React.createElement(JobFormView, {

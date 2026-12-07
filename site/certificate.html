@@ -43,6 +43,9 @@
   .eq-certs a { display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-top:1px solid #e2e8f0; color:#1e293b; text-decoration:none; font-size:14px; }
   .eq-certs a:hover { background:#f8fafc; }
   .eq-btn { background:#475569; color:#fff; border:0; padding:8px 12px; border-radius:8px; font-weight:600; cursor:pointer; font-size:13px; }
+  .pill.soon{background:#fef3c7;color:#92400e}
+  a.eq-site{text-decoration:none;color:inherit}
+  .eq-replace{margin-top:6px;font-size:13px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 9px}
 </style>
 </head>
 <body>
@@ -328,17 +331,39 @@ async function loadEquipment(cert, email) {
 function renderEquipment(d, email) {
   const host = document.getElementById('equipHost');
   let html = '';
+  const sm = d.summary;
+  const stLabel = { overdue: ['Overdue', 'fail'], due_soon: ['Due soon', 'soon'], ok: ['Up to date', 'pass'], unknown: ['', ''] };
+  // More than one site: an overview first, one line per site.
+  if (sm && sm.sites > 1) {
+    html += '<div class="eq-card"><div class="eq-head"><div><h2>All your sites</h2><div class="eq-sub">' + sm.sites + ' sites &middot; ' + sm.items + ' items'
+      + (sm.fail ? ' &middot; <strong style="color:#991b1b">' + sm.fail + ' failed</strong>' : '')
+      + (sm.overdue ? ' &middot; <strong style="color:#991b1b">' + sm.overdue + ' overdue</strong>' : '')
+      + (sm.nextDue ? ' &middot; next due ' + eqDate(sm.nextDue) : '') + '</div></div>'
+      + '<button class="eq-btn" onclick="downloadRegister()">Download register (CSV)</button></div>';
+    d.sites.forEach((s, i) => {
+      const st = stLabel[s.status] || stLabel.unknown;
+      html += '<a class="eq-row eq-site" href="#eqsite' + i + '"><div class="eq-main"><div class="eq-desc">' + (eqEsc(s.site) || 'Site') + '</div>'
+        + '<div class="eq-meta">' + s.counts.total + ' items' + (s.counts.fail ? ' &middot; ' + s.counts.fail + ' failed' : '') + ' &middot; next due ' + eqDate(s.nextTestDate) + '</div></div>'
+        + (st[0] ? '<span class="pill ' + st[1] + '">' + st[0] + '</span>' : '') + '</a>';
+    });
+    html += '<div class="eq-sub" style="margin-top:10px">Need a site retested? <a href="book.html">Book online</a>.</div></div>';
+  }
   (d.sites || []).forEach((s, i) => {
-    html += '<div class="eq-card"><div class="eq-head"><div><h2>' + (i === 0 ? 'All your equipment' : 'Equipment') + (s.site ? ' &middot; ' + eqEsc(s.site) : '') + '</h2>'
+    const one = !(sm && sm.sites > 1);
+    html += '<div class="eq-card" id="eqsite' + i + '"><div class="eq-head"><div><h2>' + (one ? 'All your equipment' : 'Equipment') + (s.site ? ' &middot; ' + eqEsc(s.site) : '') + '</h2>'
       + '<div class="eq-sub">' + s.counts.total + ' items' + (s.counts.fail ? ' &middot; <strong style="color:#991b1b">' + s.counts.fail + ' failed</strong>' : '')
-      + ' &middot; last tested ' + eqDate(s.lastTestDate) + ' &middot; <strong>next due ' + eqDate(s.nextTestDate) + '</strong></div></div>'
-      + (i === 0 ? '<button class="eq-btn" onclick="downloadRegister()">Download register (CSV)</button>' : '') + '</div>';
+      + ' &middot; last tested ' + eqDate(s.lastTestDate) + ' &middot; <strong>next due ' + eqDate(s.nextTestDate) + '</strong>'
+      + (s.status === 'overdue' ? ' &middot; <strong style="color:#991b1b">overdue</strong> (<a href="book.html">book now</a>)' : s.status === 'due_soon' ? ' &middot; <a href="book.html">book your retest</a>' : '') + '</div>'
+      + (s.counts.replace ? '<div class="eq-replace">' + s.counts.replace + ' item' + (s.counts.replace === 1 ? ' has' : 's have') + ' failed more than once. We recommend replacing ' + (s.counts.replace === 1 ? 'it' : 'them') + ' rather than repairing again.</div>' : '')
+      + '</div>'
+      + (one ? '<button class="eq-btn" onclick="downloadRegister()">Download register (CSV)</button>' : '') + '</div>';
     s.items.forEach(it => {
       const hist = it.history.slice(1).map(h => (h.result === 'fail' ? 'Fail' : 'Pass') + ' ' + eqDate(h.date)).join(' &middot; ');
       html += '<div class="eq-row"><div class="eq-tag">' + (eqEsc(it.tag) || '&mdash;') + '</div><div class="eq-main">'
         + '<div class="eq-desc">' + eqEsc(it.description) + '</div>'
         + '<div class="eq-meta">' + [it.location && eqEsc(it.location), it.class && 'Class ' + eqEsc(it.class), 'tested ' + eqDate(it.testDate)].filter(Boolean).join(' &middot; ')
-        + (hist ? '<br>Earlier: ' + hist : '') + '</div></div>'
+        + (hist ? '<br>Earlier: ' + hist : '')
+        + (it.replace ? '<br><strong style="color:#92400e">Failed ' + it.failCount + ' times - consider replacing</strong>' : '') + '</div></div>'
         + '<span class="pill ' + (it.result === 'fail' ? 'fail' : 'pass') + '">' + (it.result === 'fail' ? 'FAIL' : 'PASS') + '</span></div>';
     });
     html += '</div>';
@@ -357,9 +382,9 @@ function renderEquipment(d, email) {
 function downloadRegister() {
   if (!equipData) return;
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-  const lines = [['Site', 'Tag', 'Description', 'Location', 'Class', 'Result', 'Last tested', 'Next due', 'History'].map(q).join(',')];
+  const lines = [['Site', 'Tag', 'Description', 'Location', 'Class', 'Result', 'Last tested', 'Next due', 'History', 'Recommendation'].map(q).join(',')];
   equipData.sites.forEach(s => s.items.forEach(it => lines.push([s.site, it.tag, it.description, it.location, it.class,
-    it.result.toUpperCase(), it.testDate, it.nextTestDate, it.history.map(h => h.date + ' ' + h.result).join('; ')].map(q).join(','))));
+    it.result.toUpperCase(), it.testDate, it.nextTestDate, it.history.map(h => h.date + ' ' + h.result).join('; '), it.replace ? 'Replace' : ''].map(q).join(','))));
   const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);

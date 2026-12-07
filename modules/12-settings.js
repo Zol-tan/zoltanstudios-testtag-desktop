@@ -899,7 +899,9 @@ function duplicateTags(items) {
 // so the tester signs once rather than on every certificate.
 function SignaturePad({
   value,
-  onChange
+  onChange,
+  height,
+  hint
 }) {
   var ref = React.useRef(null);
   var d = React.useState(false);
@@ -978,7 +980,7 @@ function SignaturePad({
     style: {
       display: 'block',
       width: '100%',
-      height: '110px',
+      height: (height || 110) + 'px',
       touchAction: 'none',
       cursor: 'crosshair'
     },
@@ -991,7 +993,7 @@ function SignaturePad({
     className: "flex items-center justify-between mt-1"
   }, /*#__PURE__*/React.createElement("span", {
     className: "text-xs text-slate-400"
-  }, value ? 'Signature saved' : 'Draw your signature above'), /*#__PURE__*/React.createElement("button", {
+  }, value ? 'Signature saved' : (hint || 'Draw your signature above')), /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: clear,
     className: "text-xs text-slate-500 hover:text-slate-700 underline"

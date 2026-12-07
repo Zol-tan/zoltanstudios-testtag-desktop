@@ -47,7 +47,7 @@ function itemHasData(item) {
     (item.visualChecks && Object.keys(item.visualChecks).some(k => item.visualChecks[k])));
 }
 
-const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick, onCopy }) {
+const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx, onUpdate, onRemove, onPick, onCopy, photos, onAddPhoto, onRemovePhoto }) {
   const e = React.createElement;
   const set = patch => onUpdate(item.id, patch);
   const unused = isUnusedItem(item);
@@ -189,6 +189,7 @@ const ItemCard = React.memo(function ItemCard({ item, idx, isDup, parts, jobCtx,
 
     // ---- guided checks (visual checklist, tips, fail handling) -------------
     e(ItemChecksRow, { item: item, job: jobCtx, parts: parts, inputCls: inputCls, onChange: set }),
+    e(ItemPhotos, { item: item, photos: photos, onAddPhoto: onAddPhoto, onRemovePhoto: onRemovePhoto, always: !!item._expanded }),
 
     // ---- RCD trip test -------------------------------------------------------
     item.rcdTripTestEnabled && e("div", { className: "mt-3 bg-blue-50/60 border border-blue-200 rounded-lg p-3" },

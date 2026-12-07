@@ -647,6 +647,8 @@ async function emailDocumentToClient(job, opts) {
     siteAddress: job.siteAddress || "",
     nextTestDue: formatDisplayDate(addMonths(job.testDate, job.retestMonths)) || "",
     message: (opts && opts.message) || "",
+    paperwork: !!(opts && opts.paperwork),
+    summary: (opts && opts.summary) || null,
   };
 
   const post = async (headers) => {

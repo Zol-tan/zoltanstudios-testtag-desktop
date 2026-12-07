@@ -4,6 +4,7 @@
 set -e
 R=$(cd "$(dirname "$0")/../.." && pwd); H=$R/business-suite/tests/sync-harness; W=/tmp/remt; PORT=8792
 [ -f $W/php.pid ] && kill $(cat $W/php.pid) 2>/dev/null || true
+pkill -f "php -[S] 127.0.0.1:8793" 2>/dev/null || true
 rm -rf $W && mkdir -p $W/www $W/sessions
 cp -r $R/server/api $W/www/api; cp $R/dist/* $W/www/; cp $R/site/*.html $W/www/ 2>/dev/null || true; rm -f $W/www/api/mcp.php
 cat > $W/www/api/config.php <<CFG
@@ -60,5 +61,16 @@ cat > $W/sendmail.sh <<SM
 { echo "=====MAIL====="; cat; } >> $W/mailbox
 SM
 chmod +x $W/sendmail.sh; : > $W/mailbox
-(cd $W/www && setsid php -d sendmail_path=$W/sendmail.sh -S 127.0.0.1:$PORT -t $W/www > $W/server.log 2>&1 < /dev/null & echo $! > $W/php.pid)
+# Stand-in for OpenStreetMap's geocoder, on its own port (php -S is single-threaded).
+mkdir -p $W/geo; cat > $W/geo/index.php <<'GEO'
+<?php
+$q = strtolower($_GET['q'] ?? '');
+$at = ['coburg' => [-37.744, 144.966], 'brunswick' => [-37.767, 144.961], 'fawkner' => [-37.703, 144.960], 'geelong' => [-38.149, 144.361]];
+file_put_contents(__DIR__ . '/hits.log', $q . "\n", FILE_APPEND);
+header('Content-Type: application/json');
+foreach ($at as $k => $v) if (strpos($q, $k) !== false) { echo json_encode([['lat' => (string)$v[0], 'lon' => (string)$v[1]]]); exit; }
+echo '[]';
+GEO
+(cd $W/geo && setsid php -S 127.0.0.1:8793 -t $W/geo > $W/geo.log 2>&1 < /dev/null &)
+(cd $W/www && ZS_GEOCODE_URL=http://127.0.0.1:8793/index.php setsid php -d sendmail_path=$W/sendmail.sh -S 127.0.0.1:$PORT -t $W/www > $W/server.log 2>&1 < /dev/null & echo $! > $W/php.pid)
 sleep 1; echo "up on $PORT"

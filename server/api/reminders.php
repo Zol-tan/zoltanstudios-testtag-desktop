@@ -22,6 +22,18 @@
 //                                                       -> a pending booking request (Business Suite
 //                                                          > Booking Requests) + emails to Ben and the customer
 //
+//   bookings     GET                    admin / token  -> booking requests (website + reminder links)
+//   booking_set  POST  id, status (confirmed|declined), [date], [time], [message], [jobId]
+//                                                       -> updates the calendar event, emails the customer
+//   quote_send   POST  [bookingId], to, name, company, site, lines[{label,qty,price}], note
+//                                                       -> emails a quote with a link to accept it online
+//   quotes       GET                    admin / token
+//   quote_info   GET   q                public         -> what quote.html shows
+//   quote_respond POST q, decision (accept|decline), [message]   public
+//   nearby       GET   site, [days], [km], [exclude]   admin / token
+//                                                       -> customers due soon near that address
+//                                                          (suburb locations from OpenStreetMap, cached)
+//
 //   php reminders.php digest            (cron)  -> emails ADMIN_EMAIL the new ones
 //
 // "Due" means: the LATEST job for each client + site (so a site retested
@@ -118,6 +130,45 @@ function rem_ensure_schema(): void
         id VARCHAR(64) NOT NULL PRIMARY KEY,
         bucket VARCHAR(20) NOT NULL DEFAULT '',
         ip VARCHAR(64) NOT NULL DEFAULT '',
+        created_at VARCHAR(40) NOT NULL DEFAULT '')");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS tt_bookings (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        event_id VARCHAR(64) NOT NULL DEFAULT '',
+        source VARCHAR(10) NOT NULL DEFAULT 'website',
+        job_id VARCHAR(64) NOT NULL DEFAULT '',
+        name VARCHAR(120) NOT NULL DEFAULT '',
+        company VARCHAR(120) NOT NULL DEFAULT '',
+        email VARCHAR(255) NOT NULL DEFAULT '',
+        phone VARCHAR(40) NOT NULL DEFAULT '',
+        site VARCHAR(255) NOT NULL DEFAULT '',
+        pref_date VARCHAR(10) NOT NULL DEFAULT '',
+        pref_time VARCHAR(10) NOT NULL DEFAULT 'any',
+        items VARCHAR(60) NOT NULL DEFAULT '',
+        services VARCHAR(255) NOT NULL DEFAULT '',
+        notes TEXT NULL,
+        status VARCHAR(12) NOT NULL DEFAULT 'pending',
+        new_job_id VARCHAR(64) NOT NULL DEFAULT '',
+        created_at VARCHAR(40) NOT NULL DEFAULT '',
+        updated_at VARCHAR(40) NOT NULL DEFAULT '')");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS tt_quotes (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        token VARCHAR(64) NOT NULL DEFAULT '',
+        booking_id VARCHAR(64) NOT NULL DEFAULT '',
+        email VARCHAR(255) NOT NULL DEFAULT '',
+        name VARCHAR(120) NOT NULL DEFAULT '',
+        company VARCHAR(120) NOT NULL DEFAULT '',
+        site VARCHAR(255) NOT NULL DEFAULT '',
+        lines_json TEXT NULL,
+        total DECIMAL(10,2) NOT NULL DEFAULT 0,
+        note TEXT NULL,
+        status VARCHAR(12) NOT NULL DEFAULT 'sent',
+        reply TEXT NULL,
+        created_at VARCHAR(40) NOT NULL DEFAULT '',
+        responded_at VARCHAR(40) NOT NULL DEFAULT '')");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS tt_geocache (
+        place VARCHAR(160) NOT NULL PRIMARY KEY,
+        lat DOUBLE NULL,
+        lng DOUBLE NULL,
         created_at VARCHAR(40) NOT NULL DEFAULT '')");
     $pdo->exec("CREATE TABLE IF NOT EXISTS tt_reminder_optout (
         email VARCHAR(255) NOT NULL PRIMARY KEY,
@@ -369,6 +420,89 @@ function rem_token_job(string $t): ?array
     $r = $rows[0];
     if ($r['email'] === '') $r['email'] = (string)$rem['email'];
     return $r;
+}
+
+// ---------------------------------------------------------------- quotes + locations
+function rem_quote_by_token(string $t): ?array
+{
+    if (!preg_match('/^[a-f0-9]{32}$/', $t)) return null;
+    $s = db()->prepare('SELECT * FROM tt_quotes WHERE token = ?');
+    $s->execute([$t]);
+    return $s->fetch() ?: null;
+}
+
+/** "Unit 2, 14 Smith St, Coburg VIC 3058" -> "coburg vic 3058": the suburb is precise enough to plan a day. */
+function rem_norm_place(string $address): string
+{
+    $a = strtolower(trim(preg_replace('/\s+/', ' ', $address)));
+    if (preg_match('/([a-z][a-z\' .-]*?)[ ,]+(?:vic(?:toria)?[ ,]*)?(3\d{3})\b/', $a, $m)) {
+        $parts = preg_split('/\s*,\s*/', trim($m[1]));
+        $sub = trim(preg_replace('/^.*?\b[a-z]+\s+(st|street|rd|road|ave|avenue|ct|court|dr|drive|pde|parade|hwy|highway|pl|place|cres|crescent|bvd|blvd|boulevard|ln|lane|way|tce|terrace|cl|close)\b\.?\s+/', '', end($parts)));
+        return trim($sub . ' vic ' . $m[2]);
+    }
+    $parts = array_values(array_filter(array_map('trim', explode(',', $a))));
+    return count($parts) > 1 ? end($parts) . ' vic' : $a;
+}
+
+/**
+ * [lat, lng] for an address's suburb, false if it can't be found, or null if
+ * it hasn't been looked up yet and this request has used its lookups.
+ * Lookups go to OpenStreetMap's Nominatim (free, 1 per second, cached here for good).
+ */
+function rem_geocode(string $address)
+{
+    static $budget = 6;
+    $place = rem_norm_place($address);
+    if ($place === '') return false;
+    $s = db()->prepare('SELECT lat, lng FROM tt_geocache WHERE place = ?');
+    $s->execute([$place]);
+    if ($row = $s->fetch()) return $row['lat'] === null ? false : [(float)$row['lat'], (float)$row['lng']];
+    if ($budget <= 0) return null;
+    $budget--;
+    static $last = 0.0;
+    $wait = 1.1 - (microtime(true) - $last);
+    if ($wait > 0) usleep((int)($wait * 1e6));
+    $last = microtime(true);
+    $base = getenv('ZS_GEOCODE_URL') ?: 'https://nominatim.openstreetmap.org/search';
+    $url = $base . '?' . http_build_query(['q' => $place . ', australia', 'format' => 'json', 'limit' => 1, 'countrycodes' => 'au']);
+    $ctx = stream_context_create(['http' => ['timeout' => 6, 'header' => "User-Agent: ZoltanStudios test-and-tag planner (zoltan@zoltanstudios.au)\r\n"]]);
+    $raw = @file_get_contents($url, false, $ctx);
+    if ($raw === false) return null;                    // network trouble: try again next time
+    $d = json_decode($raw, true);
+    $hit = is_array($d) && isset($d[0]['lat']) ? [(float)$d[0]['lat'], (float)$d[0]['lon']] : false;
+    db()->prepare('INSERT INTO tt_geocache (place, lat, lng, created_at) VALUES (?,?,?,?)')
+        ->execute([$place, $hit ? $hit[0] : null, $hit ? $hit[1] : null, now()]);
+    return $hit;
+}
+
+/** send_mail() with files attached (same sender as the certificate emails). */
+function rem_send_mail_files(string $to, string $subject, string $html, array $files): bool
+{
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return false;
+    $from = defined('SMTP_FROM') ? SMTP_FROM : 'zoltan@zoltanstudios.au';
+    $fromName = defined('SMTP_FROM_NAME') ? SMTP_FROM_NAME : 'ZoltanStudios';
+    $b = '=_zs_' . bin2hex(random_bytes(12));
+    $eol = "\r\n";
+    $body = 'This is a multi-part message in MIME format.' . $eol . $eol
+        . '--' . $b . $eol . 'Content-Type: text/html; charset=UTF-8' . $eol . 'Content-Transfer-Encoding: base64' . $eol . $eol
+        . chunk_split(base64_encode($html)) . $eol;
+    foreach ($files as $f) {
+        $body .= '--' . $b . $eol . 'Content-Type: ' . $f['mime'] . '; name="' . $f['name'] . '"' . $eol
+            . 'Content-Transfer-Encoding: base64' . $eol . 'Content-Disposition: attachment; filename="' . $f['name'] . '"' . $eol . $eol
+            . chunk_split(base64_encode($f['content'])) . $eol;
+    }
+    $body .= '--' . $b . '--' . $eol;
+    $headers = ['From: ' . $fromName . ' <' . $from . '>', 'Reply-To: ' . $from, 'MIME-Version: 1.0',
+                'Content-Type: multipart/mixed; boundary="' . $b . '"'];
+    return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, implode($eol, $headers), '-f' . $from);
+}
+
+function rem_km(array $a, array $b): float
+{
+    $r = 6371.0;
+    $dLat = deg2rad($b[0] - $a[0]); $dLng = deg2rad($b[1] - $a[1]);
+    $x = sin($dLat / 2) ** 2 + cos(deg2rad($a[0])) * cos(deg2rad($b[0])) * sin($dLng / 2) ** 2;
+    return 2 * $r * asin(min(1.0, sqrt($x)));
 }
 
 // ---------------------------------------------------------------- unsubscribe page
@@ -644,7 +778,19 @@ switch (action()) {
             . '<p>To go ahead, just reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>'
             . '<p style="font-size:12px;color:#6B7794;margin-top:22px"><a href="' . $h(rem_site_url() . '/api/reminders.php?action=unsubscribe&t=' . $token) . '" style="color:#6B7794">Stop these emails</a>.</p>';
         $subject = 'Repair quote for failed equipment' . ($j && $j['cert_number'] ? ' (' . $j['cert_number'] . ')' : '') . ' - ZoltanStudios';
-        $ok = send_mail($to, $subject, email_template('Repair quote', $body));
+        // Photos of the faults, attached (email clients block inline data: images).
+        $files = [];
+        foreach (array_slice(is_array($in['photos'] ?? null) ? $in['photos'] : [], 0, 6) as $i => $p) {
+            $data = (string)($p['dataUrl'] ?? '');
+            if (!preg_match('#^data:image/jpeg;base64,#', $data)) continue;
+            $raw = base64_decode(substr($data, 23), true);
+            if ($raw === false || strlen($raw) > 900000 || @getimagesizefromstring($raw) === false) continue;
+            $nm = preg_replace('/[^A-Za-z0-9-]+/', '-', (string)($p['name'] ?? '')) ?: 'photo';
+            $files[] = ['name' => trim($nm, '-') . '-' . ($i + 1) . '.jpg', 'content' => $raw, 'mime' => 'image/jpeg'];
+        }
+        if ($files) $body .= '<p style="font-size:13px;color:#475569">Photos of the faults are attached.</p>';
+        $ok = $files ? rem_send_mail_files($to, $subject, email_template('Repair quote', $body), $files)
+                     : send_mail($to, $subject, email_template('Repair quote', $body));
         rem_record($jobId, '', 'repair', $to, $ok ? 'sent' : 'failed', $ok ? '' : 'mail server refused', $token);
         if (!$ok) json_error(500, 'The mail server refused it - check mail settings in cPanel.');
         json_ok(['to' => $to, 'total' => round($total, 2)]);
@@ -717,6 +863,10 @@ switch (action()) {
         db()->prepare('INSERT INTO events (id, user_id, title, event_date, event_time, status, notes, created_at) VALUES (?,?,?,?,?,?,?,?)')
             ->execute([$eventId, $userId, 'Test & tag booking request - ' . $who, $date, $time === 'afternoon' ? '12:30' : '08:00', 'pending', $noteText, now()]);
         if ($r) rem_record($r['jobId'], $r['nextTestDate'], 'booking', $email, 'sent', '', '');
+        db()->prepare('INSERT INTO tt_bookings (id, event_id, source, job_id, name, company, email, phone, site, pref_date, pref_time, items, services, notes, status, created_at, updated_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([new_id(), $eventId, $r ? 'reminder' : 'website', $r ? $r['jobId'] : '', $name, $company !== '' ? $company : ($r ? (string)$r['clientCompany'] : ''),
+                       $email, $phone, $site, $date, $time, $items, implode(',', array_keys($services)), $notes, 'pending', now(), now()]);
 
         $h = function ($s) { return htmlspecialchars((string)$s, ENT_QUOTES); };
         @send_mail(ADMIN_EMAIL, 'New booking request: ' . $who . ' - ' . rem_nice_date($date),
@@ -729,6 +879,232 @@ switch (action()) {
                     . '<p>We\'ll confirm the time with you shortly. Need to change something? Reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>'));
         }
         json_ok(['ok' => true, 'date' => $date]);
+        break;
+    }
+
+    // ============================================================ bookings
+    case 'bookings': {
+        rem_require_auth(false);
+        rem_ensure_schema();
+        $since = gmdate('Y-m-d H:i:s', time() - 86400 * 365);
+        $s = db()->prepare('SELECT * FROM tt_bookings WHERE created_at >= ? ORDER BY created_at DESC LIMIT 300');
+        $s->execute([$since]);
+        $q = db()->prepare('SELECT id, status, total, created_at, responded_at FROM tt_quotes WHERE booking_id = ? ORDER BY created_at DESC LIMIT 1');
+        $j = db()->prepare('SELECT cert_number, test_date FROM tt_jobs WHERE id = ?');
+        $out = [];
+        foreach ($s->fetchAll() as $b) {
+            $q->execute([$b['id']]);
+            $quote = $q->fetch() ?: null;
+            $last = null;
+            if ($b['job_id'] !== '') { $j->execute([$b['job_id']]); $last = $j->fetch() ?: null; }
+            $out[] = [
+                'id' => $b['id'], 'source' => $b['source'], 'status' => $b['status'],
+                'name' => $b['name'], 'company' => $b['company'], 'email' => $b['email'], 'phone' => $b['phone'],
+                'site' => $b['site'], 'date' => $b['pref_date'], 'time' => $b['pref_time'], 'items' => $b['items'],
+                'services' => $b['services'] === '' ? [] : explode(',', $b['services']), 'notes' => (string)$b['notes'],
+                'lastJobId' => $b['job_id'], 'lastCert' => $last ? (string)$last['cert_number'] : '',
+                'lastTestDate' => $last ? (string)$last['test_date'] : '', 'newJobId' => $b['new_job_id'],
+                'createdAt' => $b['created_at'],
+                'quote' => $quote ? ['id' => $quote['id'], 'status' => $quote['status'], 'total' => (float)$quote['total'],
+                                     'sentAt' => $quote['created_at'], 'respondedAt' => $quote['responded_at']] : null,
+            ];
+        }
+        json_ok(['rows' => $out]);
+        break;
+    }
+
+    case 'booking_set': {
+        rem_require_auth(true);
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        rem_ensure_schema();
+        $in = input();
+        $s = db()->prepare('SELECT * FROM tt_bookings WHERE id = ?');
+        $s->execute([(string)($in['id'] ?? '')]);
+        $b = $s->fetch();
+        if (!$b) json_error(404, 'Booking not found.');
+        // No status: just link the job / move the date, leave the status and don't email.
+        $explicit = trim((string)($in['status'] ?? '')) !== '';
+        $status = $explicit ? (string)$in['status'] : (string)$b['status'];
+        if (!in_array($status, ['confirmed', 'declined', 'pending', 'quoted', 'accepted'], true)) json_error(400, 'Unknown status.');
+        if ($explicit && !in_array($status, ['confirmed', 'declined', 'pending'], true)) json_error(400, 'Unknown status.');
+        $date = trim((string)($in['date'] ?? '')) ?: $b['pref_date'];
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) json_error(400, 'Pick a date.');
+        $time = in_array($in['time'] ?? '', ['morning', 'afternoon', 'any'], true) ? $in['time'] : $b['pref_time'];
+        $at = trim((string)($in['at'] ?? ''));          // optional exact time, e.g. 09:30
+        if ($at !== '' && !preg_match('/^\d{2}:\d{2}$/', $at)) $at = '';
+        $msg = trim(strip_tags((string)($in['message'] ?? '')));
+        $jobId = trim((string)($in['jobId'] ?? '')) ?: $b['new_job_id'];
+        db()->prepare('UPDATE tt_bookings SET status = ?, pref_date = ?, pref_time = ?, new_job_id = ?, updated_at = ? WHERE id = ?')
+            ->execute([$status, $date, $time, $jobId, now(), $b['id']]);
+        if ($b['event_id'] !== '' && $explicit) {
+            db()->prepare('UPDATE events SET status = ?, event_date = ?, event_time = ? WHERE id = ?')
+                ->execute([$status === 'declined' ? 'cancelled' : $status, $date, $at !== '' ? $at : ($time === 'afternoon' ? '12:30' : '08:00'), $b['event_id']]);
+        }
+        $mailed = false;
+        $email = strtolower((string)$b['email']);
+        if ($explicit && in_array($status, ['confirmed', 'declined'], true) && filter_var($email, FILTER_VALIDATE_EMAIL) && !isset(rem_optouts()[$email]) && empty($in['silent'])) {
+            $h = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES); };
+            $first = trim((string)strtok((string)$b['name'], ' '));
+            $when = $at !== '' ? 'around ' . date('g:i a', strtotime('2000-01-01 ' . $at))
+                  : ['morning' => 'in the morning (8am to 12pm)', 'afternoon' => 'in the afternoon (12pm to 4pm)', 'any' => 'during the day'][$time];
+            if ($status === 'confirmed') {
+                $body = '<p>Hi ' . $h($first) . ',</p><p>You\'re booked in for test and tag at <strong>' . $h($b['site']) . '</strong> on <strong>'
+                    . $h(rem_nice_date($date)) . '</strong>, ' . $h($when) . '.</p>'
+                    . ($msg !== '' ? '<p>' . nl2br($h($msg)) . '</p>' : '')
+                    . '<p>Please make sure the equipment is reachable and switched off where it\'s safe to do so. Need to change the day? Reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>';
+                $mailed = @send_mail($email, 'Booking confirmed: ' . rem_nice_date($date) . ' - ZoltanStudios', email_template('You\'re booked in', $body));
+            } else {
+                $body = '<p>Hi ' . $h($first) . ',</p><p>Thanks for your booking request for ' . $h($b['site']) . '. Unfortunately we can\'t make '
+                    . $h(rem_nice_date((string)$b['pref_date'])) . ' work.</p>'
+                    . ($msg !== '' ? '<p>' . nl2br($h($msg)) . '</p>' : '')
+                    . '<p>Please call ' . $h(REMINDER_PHONE) . ' or reply to this email and we\'ll find another time.</p>';
+                $mailed = @send_mail($email, 'About your booking request - ZoltanStudios', email_template('About your booking', $body));
+            }
+        }
+        json_ok(['id' => $b['id'], 'status' => $status, 'date' => $date, 'emailed' => (bool)$mailed]);
+        break;
+    }
+
+    // ============================================================ quotes
+    case 'quote_send': {
+        rem_require_auth(true);
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        rem_ensure_schema();
+        $in = input();
+        $to = strtolower(trim((string)($in['to'] ?? '')));
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) json_error(400, 'Add a valid email address.');
+        if (isset(rem_optouts()[$to])) json_error(400, 'That address has unsubscribed from our emails. Call them instead, or resubscribe them in Reminders if they asked.');
+        $lines = [];
+        foreach ((array)($in['lines'] ?? []) as $l) {
+            $label = trim(strip_tags((string)($l['label'] ?? '')));
+            $qty = max(0, (float)($l['qty'] ?? 0));
+            $price = max(0, round((float)($l['price'] ?? 0), 2));
+            if ($label === '' || $qty <= 0) continue;
+            $lines[] = ['label' => mb_substr($label, 0, 120), 'qty' => $qty, 'price' => $price, 'amount' => round($qty * $price, 2)];
+        }
+        if (!$lines) json_error(400, 'Add at least one line to the quote.');
+        if (count($lines) > 40) json_error(400, 'That quote has too many lines.');
+        $total = round(array_sum(array_column($lines, 'amount')), 2);
+        $name = trim(strip_tags((string)($in['name'] ?? '')));
+        $company = trim(strip_tags((string)($in['company'] ?? '')));
+        $site = trim(strip_tags((string)($in['site'] ?? '')));
+        $note = trim(strip_tags((string)($in['note'] ?? '')));
+        $bookingId = trim((string)($in['bookingId'] ?? ''));
+        $id = new_id();
+        $token = bin2hex(random_bytes(16));
+        db()->prepare('INSERT INTO tt_quotes (id, token, booking_id, email, name, company, site, lines_json, total, note, status, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$id, $token, $bookingId, $to, $name, $company, $site, json_encode($lines), $total, $note, 'sent', now()]);
+        if ($bookingId !== '') db()->prepare("UPDATE tt_bookings SET status = 'quoted', updated_at = ? WHERE id = ? AND status = 'pending'")->execute([now(), $bookingId]);
+
+        $h = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES); };
+        $url = rem_site_url() . '/quote.html?q=' . $token;
+        $rows = '';
+        foreach ($lines as $l) {
+            $qty = rtrim(rtrim(number_format($l['qty'], 2, '.', ''), '0'), '.');
+            $rows .= '<tr><td style="padding:6px 8px;border-bottom:1px solid #E3E8F0">' . $h($l['label']) . '</td>'
+                . '<td style="padding:6px 8px;border-bottom:1px solid #E3E8F0;text-align:right">' . $h($qty) . ' &times; ' . rem_money($l['price']) . '</td>'
+                . '<td style="padding:6px 8px;border-bottom:1px solid #E3E8F0;text-align:right">' . rem_money($l['amount']) . '</td></tr>';
+        }
+        $body = '<p>Hi ' . $h(trim((string)strtok($name !== '' ? $name : 'there', ' '))) . ',</p>'
+            . '<p>Thanks for getting in touch. Here\'s our quote for test and tag' . ($site !== '' ? ' at <strong>' . $h($site) . '</strong>' : '') . '.</p>'
+            . '<table style="width:100%;border-collapse:collapse;font-size:14px">' . $rows
+            . '<tr><td colspan="2" style="padding:8px;text-align:right"><strong>Total</strong></td><td style="padding:8px;text-align:right"><strong>' . rem_money($total) . '</strong></td></tr></table>'
+            . '<p style="color:#6B7794;font-size:13px">No GST is charged. Final price is based on the items actually tested on the day.</p>'
+            . ($note !== '' ? '<p>' . nl2br($h($note)) . '</p>' : '')
+            . '<p style="margin:22px 0"><a href="' . $h($url) . '" style="background:#2563EB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600">View and accept the quote</a></p>'
+            . '<p>Questions? Reply to this email or call ' . $h(REMINDER_PHONE) . '. This quote is valid for 30 days.</p>';
+        $ok = @send_mail($to, 'Your test and tag quote - ZoltanStudios', email_template('Your quote', $body));
+        if (!$ok) json_error(500, 'The quote was saved but the email could not be sent. Check the mail settings.');
+        json_ok(['id' => $id, 'total' => $total, 'url' => $url]);
+        break;
+    }
+
+    case 'quotes': {
+        rem_require_auth(false);
+        rem_ensure_schema();
+        $rows = db()->query('SELECT id, booking_id, email, name, company, site, total, status, reply, created_at, responded_at FROM tt_quotes ORDER BY created_at DESC LIMIT 200')->fetchAll();
+        json_ok(['rows' => array_map(function ($q) {
+            return ['id' => $q['id'], 'bookingId' => $q['booking_id'], 'email' => $q['email'], 'name' => $q['name'], 'company' => $q['company'],
+                    'site' => $q['site'], 'total' => (float)$q['total'], 'status' => $q['status'], 'reply' => (string)$q['reply'],
+                    'sentAt' => $q['created_at'], 'respondedAt' => $q['responded_at']];
+        }, $rows)]);
+        break;
+    }
+
+    case 'quote_info': {
+        rem_ensure_schema();
+        $q = rem_quote_by_token(trim((string)field('q', '')));
+        if (!$q) json_error(404, 'We couldn\'t find that quote. Please call ' . REMINDER_PHONE . '.');
+        json_ok([
+            'name' => $q['name'], 'company' => $q['company'], 'site' => $q['site'],
+            'lines' => json_decode((string)$q['lines_json'], true) ?: [], 'total' => (float)$q['total'], 'note' => (string)$q['note'],
+            'status' => $q['status'], 'sentAt' => rem_local_date((string)$q['created_at']),
+            'expired' => $q['status'] === 'sent' && strtotime((string)$q['created_at'] . ' UTC') < time() - 86400 * 30,
+            'phone' => REMINDER_PHONE,
+        ]);
+        break;
+    }
+
+    case 'quote_respond': {
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        rem_ensure_schema();
+        $in = input();
+        rem_ip_throttle('quote', 10, 3600);
+        $q = rem_quote_by_token(trim((string)($in['q'] ?? '')));
+        if (!$q) json_error(404, 'We couldn\'t find that quote. Please call ' . REMINDER_PHONE . '.');
+        $decision = (string)($in['decision'] ?? '');
+        if (!in_array($decision, ['accept', 'decline'], true)) json_error(400, 'Choose accept or decline.');
+        if ($q['status'] !== 'sent') json_error(409, 'This quote has already been ' . $q['status'] . '. Call ' . REMINDER_PHONE . ' if something has changed.');
+        if (strtotime((string)$q['created_at'] . ' UTC') < time() - 86400 * 30) json_error(410, 'This quote has expired. Please call ' . REMINDER_PHONE . ' for an updated one.');
+        $msg = mb_substr(trim(strip_tags((string)($in['message'] ?? ''))), 0, 1000);
+        $status = $decision === 'accept' ? 'accepted' : 'declined';
+        db()->prepare('UPDATE tt_quotes SET status = ?, reply = ?, responded_at = ? WHERE id = ?')->execute([$status, $msg, now(), $q['id']]);
+        if ($q['booking_id'] !== '') db()->prepare('UPDATE tt_bookings SET status = ?, updated_at = ? WHERE id = ? AND status IN (\'pending\',\'quoted\')')
+            ->execute([$status === 'accepted' ? 'accepted' : 'declined', now(), $q['booking_id']]);
+        $h = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES); };
+        $who = $q['company'] !== '' ? $q['company'] : $q['name'];
+        @send_mail(ADMIN_EMAIL, 'Quote ' . $status . ': ' . $who . ' (' . rem_money((float)$q['total']) . ')',
+            email_template('Quote ' . $status, '<p><strong>' . $h($who) . '</strong> ' . $status . ' the quote for ' . $h($q['site']) . ' (' . rem_money((float)$q['total']) . ').</p>'
+                . ($msg !== '' ? '<p>Their note: ' . nl2br($h($msg)) . '</p>' : '')
+                . '<p>Email: ' . $h($q['email']) . '</p>'
+                . ($status === 'accepted' ? '<p>Confirm a day with them from the app\'s Bookings panel.</p>' : '')));
+        if ($status === 'accepted' && !isset(rem_optouts()[strtolower($q['email'])])) {
+            @send_mail($q['email'], 'Quote accepted - ZoltanStudios', email_template('Thanks - quote accepted',
+                '<p>Hi ' . $h(trim((string)strtok($q['name'] !== '' ? $q['name'] : 'there', ' '))) . ',</p><p>Thanks for accepting the quote (' . rem_money((float)$q['total']) . '). '
+                . 'We\'ll be in touch shortly to lock in a day. Questions? Reply to this email or call ' . $h(REMINDER_PHONE) . '.</p>'));
+        }
+        json_ok(['status' => $status]);
+        break;
+    }
+
+    // ============================================================ nearby
+    case 'nearby': {
+        rem_require_auth(false);
+        rem_ensure_schema();
+        $site = trim((string)field('site', ''));
+        if ($site === '') json_error(400, 'An address is required.');
+        $days = max(1, min(180, (int)field('days', 60)));
+        $km = max(1, min(50, (float)field('km', 10)));
+        $exclude = trim((string)field('exclude', ''));
+        $here = rem_geocode($site);
+        if (!$here) json_ok(['located' => false, 'rows' => [], 'pending' => 0, 'credit' => '© OpenStreetMap contributors']);
+        $out = []; $pending = 0;
+        foreach (rem_due_rows($days) as $r) {
+            if ($exclude !== '' && $r['jobId'] === $exclude) continue;
+            if (rem_norm_place($r['siteAddress']) === rem_norm_place($site) && strcasecmp(trim($r['siteAddress']), trim($site)) === 0) continue;
+            $there = rem_geocode($r['siteAddress']);
+            if ($there === null) { $pending++; continue; }
+            if ($there === false) continue;
+            $d = rem_km($here, $there);
+            if ($d > $km) continue;
+            $out[] = ['jobId' => $r['jobId'], 'clientName' => $r['clientName'], 'clientCompany' => $r['clientCompany'],
+                      'siteAddress' => $r['siteAddress'], 'nextTestDate' => $r['nextTestDate'], 'daysUntil' => $r['daysUntil'],
+                      'itemCount' => $r['itemCount'], 'estimate' => $r['estimate'], 'email' => $r['email'], 'phone' => $r['phone'],
+                      'km' => round($d, 1), 'remindedAt' => $r['remindedAt'], 'bookedAt' => $r['bookedAt']];
+        }
+        usort($out, function ($a, $b) { return $a['km'] <=> $b['km']; });
+        json_ok(['located' => true, 'rows' => $out, 'pending' => $pending, 'credit' => '© OpenStreetMap contributors']);
         break;
     }
 

@@ -2,8 +2,13 @@
 // ============================================================
 // Email a certificate to a client  ->  /api/email.php?action=...
 //
-//   send   POST  jobId, to, [subject], [message], [kind]
+//   send   POST  jobId, to, [subject], [message], [kind], [paperwork], [summary]
 //                kind = certificate | record | generator   (default certificate)
+//                paperwork = true attaches the paperwork pack (insurance etc.)
+//                summary = {items, passed, failed, outOfService} -> a short compliance summary
+//   paperwork_list    POST                    -> the paperwork pack's documents
+//   paperwork_save    POST  name, dataUrl     -> add a PDF / image (max 3 MB)
+//   paperwork_delete  POST  id
 //
 // Auth mirrors capture.php: a logged-in admin session, or a Bearer API
 // token with the 'testtag_push' scope (used by the desktop / mobile shell,
@@ -16,6 +21,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/_lib.php';
 require_once __DIR__ . '/_mail.php';
+require_once __DIR__ . '/_files.php';
 
 // CORS - the desktop shell sends an Authorization header, which triggers a
 // preflight before the POST.
@@ -80,6 +86,13 @@ function send_mail_with_attachment(
     string $attachmentContent,
     string $attachmentMime = 'text/html'
 ): bool {
+    return send_mail_with_attachments($to, $subject, $htmlBody,
+        [['name' => $attachmentName, 'content' => $attachmentContent, 'mime' => $attachmentMime]]);
+}
+
+/** Same, with any number of attachments: [['name'=>, 'content'=>, 'mime'=>], ...]. */
+function send_mail_with_attachments(string $to, string $subject, string $htmlBody, array $files): bool
+{
     $boundary = '=_zs_' . bin2hex(random_bytes(12));
     $from = sprintf('%s <%s>', MAIL_FROM_NAME, MAIL_FROM_ADDRESS);
 
@@ -100,16 +113,25 @@ function send_mail_with_attachment(
     $body .= 'Content-Transfer-Encoding: base64' . $eol . $eol;
     $body .= chunk_split(base64_encode($htmlBody)) . $eol;
 
-    // Attachment
-    $body .= '--' . $boundary . $eol;
-    $body .= 'Content-Type: ' . $attachmentMime . '; name="' . $attachmentName . '"' . $eol;
-    $body .= 'Content-Transfer-Encoding: base64' . $eol;
-    $body .= 'Content-Disposition: attachment; filename="' . $attachmentName . '"' . $eol . $eol;
-    $body .= chunk_split(base64_encode($attachmentContent)) . $eol;
+    // Attachments
+    foreach ($files as $f) {
+        $name = preg_replace('/[^A-Za-z0-9._ -]+/', '-', (string)$f['name']);
+        $body .= '--' . $boundary . $eol;
+        $body .= 'Content-Type: ' . $f['mime'] . '; name="' . $name . '"' . $eol;
+        $body .= 'Content-Transfer-Encoding: base64' . $eol;
+        $body .= 'Content-Disposition: attachment; filename="' . $name . '"' . $eol . $eol;
+        $body .= chunk_split(base64_encode((string)$f['content'])) . $eol;
+    }
 
     $body .= '--' . $boundary . '--' . $eol;
 
     return @mail($to, $subject, $body, implode($eol, $headers), '-f' . MAIL_FROM_ADDRESS);
+}
+
+function paperwork_rows(): array
+{
+    files_ensure_schema();
+    return db()->query("SELECT * FROM zs_files WHERE owner_type = 'paperwork' ORDER BY created_at")->fetchAll();
 }
 
 // ---------------------------------------------------------------- routes
@@ -194,6 +216,21 @@ switch (action()) {
         if ($nextDue !== '') $facts .= '<li><strong>Next test due:</strong> ' . htmlspecialchars($nextDue, ENT_QUOTES) . '</li>';
         $facts .= '</ul>';
 
+        $sum = is_array($in['summary'] ?? null) ? $in['summary'] : null;
+        if ($sum && (int)($sum['items'] ?? 0) > 0) {
+            $failed = (int)($sum['failed'] ?? 0);
+            $facts .= '<table style="border-collapse:collapse;font-size:14px;margin:6px 0 12px">'
+                . '<tr><td style="padding:3px 14px 3px 0">Items tested</td><td><strong>' . (int)$sum['items'] . '</strong></td></tr>'
+                . '<tr><td style="padding:3px 14px 3px 0">Passed</td><td><strong style="color:#15803D">' . (int)($sum['passed'] ?? 0) . '</strong></td></tr>'
+                . '<tr><td style="padding:3px 14px 3px 0">Failed / tagged out</td><td><strong style="color:' . ($failed ? '#B91C1C' : '#15803D') . '">' . $failed . '</strong></td></tr>'
+                . '</table>'
+                . ($failed ? '<p>Failed items have been tagged out of service and must not be used until repaired or replaced. Ask us for a repair quote.</p>'
+                           : '<p>Everything tested passed. Your site is compliant until the next test date above.</p>');
+        }
+        if (!empty($in['paperwork'])) {
+            $facts .= '<p style="font-size:13px;color:#475569">Also attached: our public liability insurance and qualifications, for your records.</p>';
+        }
+
         $custom = $note !== ''
             ? '<p>' . nl2br(htmlspecialchars($note, ENT_QUOTES)) . '</p>'
             : '';
@@ -213,12 +250,73 @@ switch (action()) {
             : ('<div style="font-family:Arial,sans-serif;font-size:14px;color:#1e293b">'
                . $intro . $facts . $custom . $outro . '</div>');
 
-        $ok = send_mail_with_attachment($to, $subject, $bodyHtml, $filename, $attachment, $attachMime);
+        $files = [['name' => $filename, 'content' => $attachment, 'mime' => $attachMime]];
+        if (!empty($in['paperwork'])) {
+            $size = strlen($attachment);
+            foreach (paperwork_rows() as $r) {
+                $path = files_dir() . '/' . $r['filename'];
+                if (!is_file($path)) continue;
+                $size += (int)$r['bytes'];
+                if ($size > MAX_ATTACH_BYTES * 2) break;      // keep the whole email under ~8 MB
+                $files[] = ['name' => $r['note'], 'content' => (string)file_get_contents($path), 'mime' => $r['mime']];
+            }
+        }
+        $ok = send_mail_with_attachments($to, $subject, $bodyHtml, $files);
         if (!$ok) {
             json_error(500, 'The server could not send that email. Check the mail settings in cPanel.');
         }
 
         json_ok(['to' => $to, 'subject' => $subject, 'filename' => $filename]);
+        break;
+    }
+
+    // ------------------------------------------------ paperwork pack
+    case 'paperwork_list': {
+        email_require_auth();
+        json_ok(['docs' => array_map(function ($r) {
+            return ['id' => $r['id'], 'name' => $r['note'], 'bytes' => (int)$r['bytes'], 'mime' => $r['mime'], 'addedAt' => $r['created_at']];
+        }, paperwork_rows())]);
+        break;
+    }
+
+    case 'paperwork_save': {
+        email_require_auth();
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        $in = input();
+        $name = trim((string)($in['name'] ?? ''));
+        $data = (string)($in['dataUrl'] ?? '');
+        if (!preg_match('#^data:(application/pdf|image/png|image/jpeg);base64,#', $data, $m)) json_error(400, 'Add a PDF, JPG or PNG.');
+        $raw = base64_decode(substr($data, strpos($data, ',') + 1), true);
+        if ($raw === false || $raw === '') json_error(400, 'That file could not be read.');
+        if (strlen($raw) > 3000000) json_error(413, 'That file is over 3 MB. Save a smaller copy and try again.');
+        $mime = $m[1];
+        if ($mime === 'application/pdf' && strncmp($raw, '%PDF', 4) !== 0) json_error(400, 'That isn\'t a valid PDF.');
+        if ($mime !== 'application/pdf' && @getimagesizefromstring($raw) === false) json_error(400, 'That isn\'t a valid image.');
+        if (count(paperwork_rows()) >= 6) json_error(400, 'The pack holds up to 6 documents. Remove one first.');
+        $ext = ['application/pdf' => 'pdf', 'image/png' => 'png', 'image/jpeg' => 'jpg'][$mime];
+        $base = trim(preg_replace('/[^A-Za-z0-9 ._-]+/', '', preg_replace('/\.(pdf|png|jpe?g)$/i', '', $name))) ?: 'document';
+        $id = new_id();
+        $file = $id . '.' . $ext;
+        if (@file_put_contents(files_dir() . '/' . $file, $raw) === false) json_error(500, 'Could not store the file on the server.');
+        files_ensure_schema();
+        db()->prepare('INSERT INTO zs_files (id, owner_type, owner_id, owner_ref, kind, note, filename, mime, bytes, created_at, version, updated_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+            ->execute([$id, 'paperwork', 'pack', '', 'document', mb_substr($base, 0, 80) . '.' . $ext, $file, $mime, strlen($raw), now(), $id, now()]);
+        json_ok(['id' => $id]);
+        break;
+    }
+
+    case 'paperwork_delete': {
+        email_require_auth();
+        if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_error(405, 'POST required.');
+        $id = (string)(input()['id'] ?? '');
+        foreach (paperwork_rows() as $r) {
+            if ($r['id'] !== $id) continue;
+            @unlink(files_dir() . '/' . $r['filename']);
+            db()->prepare('DELETE FROM zs_files WHERE id = ?')->execute([$id]);
+            json_ok(['deleted' => $id]);
+        }
+        json_error(404, 'Document not found.');
         break;
     }
 

@@ -16,7 +16,8 @@ function JobListView({
   onDisconnectFolder,
   onRefreshFolder,
   certRegistry,
-  onOpenParts
+  onOpenParts,
+  onCreateFrom
 }) {
   const [query, setQuery] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -36,6 +37,14 @@ function JobListView({
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   const [showFailed, setShowFailed] = useState(false);
+  const [showBookings, setShowBookings] = useState(() => { try { return window.location.hash === '#bookings'; } catch (e) { return false; } });
+  const [showBusiness, setShowBusiness] = useState(false);
+  const [bookingCount, setBookingCount] = useState(0);
+  React.useEffect(() => {
+    const c = loadServerConfig();
+    if (!(c.token || c.session)) return;
+    remindersCall(c, 'bookings').then(d => setBookingCount((d.rows || []).filter(b => ['pending', 'quoted', 'accepted'].indexOf(b.status) >= 0).length)).catch(() => {});
+  }, []);
   const failedCount = useMemo(() => failedItemGroups(jobs).reduce((s, g) => s + g.items.length, 0), [jobs]);
   const closeReminders = () => {
     setShowReminders(false);
@@ -235,11 +244,21 @@ function JobListView({
     onChange: e => setQuery(e.target.value),
     placeholder: "Search by client, company, or site address...",
     className: `${inputCls} pl-9`
-  })), /*#__PURE__*/React.createElement(CalibrationBanner, null), showFailed && /*#__PURE__*/React.createElement(FailedItemsPanel, {
+  })), /*#__PURE__*/React.createElement(CalibrationBanner, null), React.createElement(BackupBanner, {
+    jobs: jobs
+  }), showFailed && /*#__PURE__*/React.createElement(FailedItemsPanel, {
     jobs: jobs,
     onClose: function () {
       setShowFailed(false);
     }
+  }), showBookings && React.createElement(BookingsPanel, {
+    jobs: jobs,
+    onClose: function () { setShowBookings(false); },
+    onCount: setBookingCount,
+    onCreateJob: onCreateFrom
+  }), showBusiness && React.createElement(BusinessPanel, {
+    jobs: jobs,
+    onClose: function () { setShowBusiness(false); }
   }), showReminders && /*#__PURE__*/React.createElement(RemindersPanel, {
     onClose: closeReminders
   }), (function () {
@@ -263,7 +282,15 @@ function JobListView({
       setShowReminders(!showReminders);
     },
     className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showReminders ? 'bg-blue-600 text-white border-blue-600' : 'border-blue-300 text-blue-700 hover:bg-blue-50')
-  }, "\u2709 Reminders"), failedCount > 0 && /*#__PURE__*/React.createElement("button", {
+  }, "\u2709 Reminders"), (serverCfg.token || serverCfg.session) && React.createElement("button", {
+    type: "button",
+    onClick: function () { setShowBookings(!showBookings); },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showBookings ? 'bg-emerald-600 text-white border-emerald-600' : bookingCount ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50')
+  }, "\ud83d\udcc5 Bookings" + (bookingCount ? " (" + bookingCount + ")" : "")), React.createElement("button", {
+    type: "button",
+    onClick: function () { setShowBusiness(!showBusiness); },
+    className: 'text-xs font-semibold px-3 py-1.5 rounded-full border transition-colors ' + (showBusiness ? 'bg-slate-800 text-white border-slate-800' : 'border-slate-300 text-slate-700 hover:bg-slate-50')
+  }, "\ud83d\udcca Business"), failedCount > 0 && /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: function () {
       setShowFailed(!showFailed);
@@ -289,15 +316,7 @@ function JobListView({
     title: 'Download a backup of every job, certificate number and setting',
     onClick: function () {
       try {
-        var data = buildBackup(jobs);
-        var json = JSON.stringify(data, null, 2);
-        var name = 'testtag-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-        if (isDesktopShell()) {
-          var esc = json.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-          openHtmlInWindow('<title>' + name + '</title>' + '<div style="font:13px/1.5 -apple-system,Segoe UI,Arial,sans-serif;padding:16px">' + '<p style="margin:0 0 10px"><strong>' + data.counts.jobs + ' jobs.</strong> ' + 'Select all (Ctrl+A), copy, and save into a file named <code>' + name + '</code>.</p>' + '<textarea style="width:100%;height:70vh;font:12px monospace">' + esc + '</textarea></div>', name);
-        } else {
-          downloadSingleFile(json, name, 'application/json');
-        }
+        downloadBackupNow(jobs);
       } catch (e) {
         alert('Backup failed: ' + e.message);
       }

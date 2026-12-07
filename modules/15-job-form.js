@@ -131,6 +131,23 @@ function JobFormView({
   // What an item card needs from the job (site mode only). Kept as its own
   // object so typing in the client fields doesn't re-render every card.
   const jobCtx = useMemo(() => ({ siteMode: job.siteMode, environment: job.environment }), [job.siteMode, job.environment]);
+  // Photos taken on an item card (attachments with an itemId), by item.
+  const photosByItem = useMemo(() => {
+    const m = {};
+    (job.attachments || []).forEach(a => { if (a.itemId && a.kind !== "signature") (m[a.itemId] = m[a.itemId] || []).push(a); });
+    return m;
+  }, [job.attachments]);
+  const addAttachment = useCallback(att => {
+    setDirty(true);
+    setJob(j => ({ ...j, attachments: [...(j.attachments || []), att] }));
+  }, []);
+  const addItemPhoto = useCallback((item, dataUrl) => addAttachment({
+    id: uuid(), kind: "photo", itemId: item.id, note: itemPhotoNote(item), dataUrl: dataUrl, createdAt: new Date().toISOString()
+  }), [addAttachment]);
+  const removeAttachment = useCallback(id => {
+    setDirty(true);
+    setJob(j => ({ ...j, attachments: (j.attachments || []).filter(a => a.id !== id) }));
+  }, []);
   const [itemFilter, setItemFilter] = useState(() => makeItemFilter("all", []));
   const nextTestDate = addMonths(job.testDate, job.retestMonths);
   const tagColour = getTagColour(job.testDate, job.retestMonths);
@@ -288,6 +305,10 @@ function JobFormView({
       siteAddress: e.target.value
     }),
     placeholder: "123 Example St, Melbourne VIC"
+  }), /*#__PURE__*/React.createElement(NearbyDue, {
+    site: job.siteAddress,
+    exclude: job.serverId || job.id,
+    compact: true
   })), /*#__PURE__*/React.createElement(Field, {
     label: "Client Email"
   }, /*#__PURE__*/React.createElement("input", {
@@ -491,7 +512,14 @@ function JobFormView({
     className: "list-decimal list-inside space-y-0.5"
   }, /*#__PURE__*/React.createElement("li", null, "Menu B → F3 to open the RCD menu, then F2 for Ramp Test"), /*#__PURE__*/React.createElement("li", null, "Press F2 to set RCD Type (I or II) and turn Portable RCD (PRCD) on if testing a portable unit"), /*#__PURE__*/React.createElement("li", null, "Press F3 - current ramps up until the RCD trips, trip current is shown on screen"), /*#__PURE__*/React.createElement("li", null, "Add 2mA to the displayed reading (tester's nominal leakage) before comparing to the pass/fail limit"))), /*#__PURE__*/React.createElement("p", {
     className: "text-xs text-slate-400 border-t border-slate-100 pt-3"
-  }, "Use the Enter button on the tester to switch between Menu A and Menu B. All Menu B tests require mains power - they won't run on battery."))), IS_HOSTED && /*#__PURE__*/React.createElement(CapturePanel, {
+  }, "Use the Enter button on the tester to switch between Menu A and Menu B. All Menu B tests require mains power - they won't run on battery."))), /*#__PURE__*/React.createElement("div", {
+    className: "mb-6 flex flex-wrap items-center gap-2"
+  }, /*#__PURE__*/React.createElement(SignOffButton, {
+    job: job,
+    onSigned: addAttachment
+  }), /*#__PURE__*/React.createElement(InvoiceButton, {
+    job: job
+  })), IS_HOSTED && /*#__PURE__*/React.createElement(CapturePanel, {
   job: job,
   onAttach: function (list, removeId) {
     if (removeId) {
@@ -556,7 +584,10 @@ function JobFormView({
     onUpdate: updateItem,
     onRemove: removeItem,
     onPick: setPickerItemId,
-    onCopy: copyItem
+    onCopy: copyItem,
+    photos: photosByItem[item.id] || NO_PHOTOS,
+    onAddPhoto: addItemPhoto,
+    onRemovePhoto: removeAttachment
   }))), itemFilter.ids && job.items.every(it => !itemVisible(itemFilter, it)) && /*#__PURE__*/React.createElement("p", {
     className: "text-sm text-slate-500 text-center py-6"
   }, "Nothing here. ", /*#__PURE__*/React.createElement("button", {
@@ -702,6 +733,8 @@ function JobFormView({
 
 // Phones only: the save buttons live at the very bottom of a long form, so
 // keep Add item / Save / Certificate within thumb reach the whole time.
+const NO_PHOTOS = [];
+
 function JobFormPhoneBar({ saving, dirty, onAdd, onScan, onSave, onReport, showAdd }) {
   const e = React.createElement;
   return e("div", {

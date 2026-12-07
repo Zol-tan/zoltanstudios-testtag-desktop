@@ -298,6 +298,20 @@ function EmailCertButton({
   var d = React.useState('');
   var done = d[0],
     setDone = d[1];
+  var pk = React.useState(false);
+  var withPack = pk[0],
+    setWithPack = pk[1];
+  var pc = React.useState(0);
+  var packCount = pc[0],
+    setPackCount = pc[1];
+  React.useEffect(function () {
+    if (!open) return;
+    paperworkCall('paperwork_list').then(function (d) {
+      var n = (d.docs || []).length;
+      setPackCount(n);
+      setWithPack(n > 0);
+    }).catch(function () { setPackCount(0); });
+  }, [open]);
   function send() {
     setBusy(true);
     setErr('');
@@ -305,7 +319,9 @@ function EmailCertButton({
     emailDocumentToClient(job, {
       to: to.trim(),
       message: msg.trim(),
-      kind: kind
+      kind: kind,
+      paperwork: withPack,
+      summary: kind === 'generator' ? null : complianceSummary(job)
     }).then(function (r) {
       setDone('Sent to ' + r.to);
       setTimeout(function () {
@@ -380,7 +396,17 @@ function EmailCertButton({
       setMsg(ev.target.value);
     },
     className: "w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-  }))), /*#__PURE__*/React.createElement("div", {
+  })), React.createElement("label", {
+    className: "flex items-start gap-3 text-sm text-slate-700 min-h-[44px] py-1"
+  }, React.createElement("input", {
+    type: "checkbox",
+    className: "w-5 h-5 mt-0.5",
+    checked: withPack,
+    disabled: !packCount,
+    onChange: function (ev) { setWithPack(ev.target.checked); }
+  }), React.createElement("span", null, React.createElement("strong", null, "Include paperwork"), " ",
+    packCount ? "(" + packCount + " document" + (packCount === 1 ? "" : "s") + ": insurance, qualifications)" :
+      React.createElement("span", { className: "text-slate-400" }, "- add documents under Business \u2192 Paperwork")))), /*#__PURE__*/React.createElement("div", {
     className: "px-5 py-4 border-t border-slate-100 flex justify-end gap-2"
   }, /*#__PURE__*/React.createElement("button", {
     onClick: function () {
