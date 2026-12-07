@@ -678,16 +678,20 @@ switch (action()) {
         $time = in_array($in['time'] ?? '', ['morning', 'afternoon', 'any'], true) ? $in['time'] : 'any';
         $items = trim(strip_tags((string)($in['items'] ?? '')));
         $notes = trim(strip_tags((string)($in['notes'] ?? '')));
+        $company = trim(strip_tags((string)($in['company'] ?? '')));
+        $svcNames = ['tags' => 'Test and tag', 'rcd' => 'Safety switches (RCDs)', 'lights' => 'Emergency lights', 'threephase' => '3-phase equipment'];
+        $services = [];
+        foreach ((array)($in['services'] ?? []) as $sv) if (isset($svcNames[$sv])) $services[$sv] = $svcNames[$sv];
         if ($name === '' || $site === '') json_error(400, 'Please add your name and the site address.');
         if (!filter_var($email, FILTER_VALIDATE_EMAIL) && $phone === '') json_error(400, 'Please add an email address or phone number so we can confirm.');
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) json_error(400, 'That email address doesn\'t look right.');
         $d = DateTime::createFromFormat('!Y-m-d', $date);
         if (!$d || $d->format('Y-m-d') !== $date || $date <= rem_today()) json_error(400, 'Please pick a date from tomorrow on.');
-        foreach (['name' => 120, 'phone' => 40, 'site' => 255, 'items' => 60, 'notes' => 2000] as $k => $max) {
+        foreach (['name' => 120, 'company' => 120, 'phone' => 40, 'site' => 255, 'items' => 60, 'notes' => 2000] as $k => $max) {
             if (strlen($$k) > $max) json_error(400, 'Please shorten the ' . $k . '.');
         }
         $r = rem_token_job(trim((string)($in['t'] ?? '')));
-        $who = $r && trim((string)($r['clientCompany'] ?: '')) !== '' ? $r['clientCompany'] : $name;
+        $who = $r && trim((string)($r['clientCompany'] ?: '')) !== '' ? $r['clientCompany'] : ($company !== '' ? $company : $name);
 
         // events.user_id is required (and a foreign key): the customer's
         // portal account if the job has one, otherwise the admin's own.
@@ -702,8 +706,9 @@ switch (action()) {
 
         $when = ['morning' => 'Morning', 'afternoon' => 'Afternoon', 'any' => 'Any time'][$time];
         $noteText = "Booking request from " . ($r ? 'a retest reminder email' : 'the website') . "\n"
-            . "Name: $name\n" . ($email !== '' ? "Email: $email\n" : '') . ($phone !== '' ? "Phone: $phone\n" : '')
+            . "Name: $name\n" . ($company !== '' ? "Business: $company\n" : '') . ($email !== '' ? "Email: $email\n" : '') . ($phone !== '' ? "Phone: $phone\n" : '')
             . "Site: $site\nPreferred: " . rem_nice_date($date) . " ($when)\n"
+            . ($services ? 'Wants: ' . implode(', ', $services) . "\n" : '')
             . ($items !== '' ? "Items (approx): $items\n" : '')
             . ($r ? 'Last job: ' . $r['certNumber'] . ', ' . rem_nice_date($r['testDate']) . ', ' . $r['itemCount'] . ' items'
                     . ($r['estimate'] > 0 ? ', estimate ' . rem_money((float)$r['estimate']) : '') . "\n" : '')

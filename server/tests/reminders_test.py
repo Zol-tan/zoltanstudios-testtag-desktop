@@ -150,9 +150,10 @@ check("pending event created under Sam's portal account", ev and ev[0]=="cli0000
 check("event notes carry contact, site, last job, estimate", ev and all(x in ev[5] for x in ["0400 000 000","1 Main St, Coburg","ZS000101","$75.00","Back door"]), ev and ev[5])
 ms=mails(); check("Ben notified and customer gets a copy", len(ms)==2 and any("admin@example.test" in x for x in ms) and any("sam@acmecafe.test" in x for x in ms), [x[:120] for x in ms])
 c,d=req("due",{"days":30}); check("reminder row shows booking requested", bool({r["jobId"]:r for r in d["data"]["rows"]}["jA"]["bookedAt"]))
-c,d=pub("book", body={"name":"Walk In","email":"walk@in.test","site":"9 Any St","date":days(5),"time":"any"})
-ev2=db.execute("SELECT user_id,title FROM events WHERE title LIKE '%Walk In%'").fetchone()
-check("website booking (no token) goes under the admin account", c==200 and ev2[0]=="adm00000000000000001" and "Walk In" in ev2[1], (c,d,ev2))
+c,d=pub("book", body={"name":"Walk In","company":"Walk In Bakery","email":"walk@in.test","site":"9 Any St","date":days(5),"time":"any","services":["tags","rcd","bogus"],"items":"25"})
+ev2=db.execute("SELECT user_id,title,notes FROM events WHERE title LIKE '%Walk In%'").fetchone()
+check("website booking (no token) goes under the admin account, titled by business", c==200 and ev2[0]=="adm00000000000000001" and "Walk In Bakery" in ev2[1], (c,d,ev2))
+check("website booking notes list business and services (junk dropped)", "Business: Walk In Bakery" in ev2[2] and "Wants: Test and tag, Safety switches (RCDs)\n" in ev2[2] and "from the website" in ev2[2], ev2[2])
 c,d=pub("book", body={"name":"X","email":"x@x.test","site":"S","date":today.isoformat()}); check("today refused (from tomorrow)", c==400)
 c,d=pub("book", body={"name":"X","site":"S","date":days(3)}); check("needs email or phone", c==400)
 n0=db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
